@@ -191,6 +191,9 @@ def action(hass, op, data):
                 "UPDATE ft_account_owners SET name=?,updated_at=? WHERE name=? COLLATE NOCASE",
                 (new_name, _now(), existing["name"]),
             )
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_tax_members'").fetchone():
+                db.execute("UPDATE ft_interest_tax_members SET owner=? WHERE owner=? COLLATE NOCASE",
+                           (new_name, existing["name"]))
             db.commit()
             return {"ok": True, "old_name": old_name, "name": new_name}
 
@@ -209,6 +212,10 @@ def action(hass, op, data):
                 raise HomeAssistantError(
                     f"Kontoinhaber ist noch {used} Konto/Konten zugeordnet. Konten zuerst umordnen."
                 )
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_tax_members'").fetchone() and db.execute(
+                "SELECT 1 FROM ft_interest_tax_members WHERE owner=? COLLATE NOCASE", (existing["name"],)
+            ).fetchone():
+                raise HomeAssistantError("Kontoinhaber ist einer jährlichen Freistellungsplanung zugeordnet.")
             db.execute(
                 "DELETE FROM ft_account_owners WHERE name=? COLLATE NOCASE",
                 (existing["name"],),

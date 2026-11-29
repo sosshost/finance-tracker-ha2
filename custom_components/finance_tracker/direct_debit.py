@@ -13,7 +13,7 @@ from .notification_settings import enabled as notification_enabled
 from .ledger import Ledger, now, validate_month
 from homeassistant.util import dt as dt_util
 from .finance_planning import read_planning
-from .plan_actual import SCHEMA as LINKS_SCHEMA
+from .plan_actual import SCHEMA as LINKS_SCHEMA, active_links
 from .booking_proposals import SCHEMA as PROPOSALS_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
@@ -132,9 +132,51 @@ def action(hass,op,data):
     if op=='run':return run(hass)
     raise HomeAssistantError('Unbekannte Lastschriftaktion')
 
+def reconcile_resolved_failures(db, month, rows):
+    """Repair only proven, fully allocated non-transfer positions; never post money."""
+    repaired = cleared = 0
+    for row in rows:
+        pid = row.get('position_id')
+        kind = row.get('kind')
+        if not pid or kind not in ('income', 'expense', 'saving_transfer'):
+            continue
+        failure = db.execute('SELECT reason FROM ft5_debit_failures WHERE month=? AND position_id=?', (month,pid)).fetchone()
+        if not failure:
+            continue
+        links = active_links(db, month, pid)
+        amount = abs(int(row.get('amount_cents') or 0))
+        expected = 'transfer' if kind == 'saving_transfer' else kind
+        if not amount or not links or sum(x['amount_cents'] for x in links) < amount or any(x['kind'] != expected or (x['signed'] > 0) != (kind == 'income') for x in links):
+            continue
+        cfg = config(db,month,pid)
+        aid = cfg['account_id']
+        if (kind != 'saving_transfer' and pid.startswith('tpl:') and cfg['enabled'] and aid
+                and all(x['account_id'] == aid for x in links)
+                and db.execute('SELECT 1 FROM ft_accounts WHERE id=? AND active=1',(aid,)).fetchone()
+                and not db.execute('SELECT 1 FROM ft_closings WHERE month=?',(month,)).fetchone()):
+            repaired += db.execute('UPDATE ft3_template_plan_items SET account_id=?,customized=1 WHERE month=? AND template_id=? AND account_id IS NULL',(aid,month,pid[4:])).rowcount
+        cleared += db.execute('DELETE FROM ft5_debit_failures WHERE month=? AND position_id=?',(month,pid)).rowcount
+    return repaired, cleared
+
+
+def reconcile_current_month(hass, today=None):
+    """Idempotent startup repair, independent of automatic posting permissions."""
+    month = (today or dt_util.now().date()).strftime('%Y-%m')
+    with connect(hass) as db:
+        if not db.execute('SELECT 1 FROM ft5_debit_failures WHERE month=?',(month,)).fetchone():
+            return (0,0)
+    rows = read_planning(hass.config.path('finance/household_v2.db'),month)['rows']
+    with connect(hass) as db:
+        db.execute('BEGIN IMMEDIATE')
+        result = reconcile_resolved_failures(db,month,rows)
+    _LOGGER.warning('Finance Tracker Lastschriftbereinigung dev.6 %s: %s Kontozuordnungen, %s erledigte Fehler',month,*result)
+    return result
+
+
 def run(hass,today=None):
     today=today or dt_util.now().date()
     month=today.strftime('%Y-%m')
+    reconcile_current_month(hass,today)
     ledger=Ledger(hass,{"automatic":True})
     # Snapshot outside the transaction, but re-check all authoritative state under BEGIN IMMEDIATE.
     with connect(hass) as db:
@@ -153,6 +195,10 @@ def run(hass,today=None):
             db.execute('BEGIN IMMEDIATE')
             if not db.execute('SELECT 1 FROM ft5_debit_account_settings WHERE automatic=1 LIMIT 1').fetchone():break
             if not db.execute("SELECT 1 FROM ft3_plan_months WHERE month=? AND status='released'",(month,)).fetchone():break
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_plan'").fetchone():
+                from .interest import mapped_position
+                if mapped_position(db, month, pid):
+                    continue
             cfg=config(db,month,pid)
             if not cfg['enabled'] or not cfg['automatic'] or not cfg['day']:continue
             booked=date(today.year,today.month,min(int(cfg['day']),calendar.monthrange(today.year,today.month)[1]))
@@ -163,6 +209,12 @@ def run(hass,today=None):
             amount=abs(int(row.get('amount_cents') or 0))
             if not amount:continue
             try:
+                # No additional postings if already linked or deliberately marked skipped.
+                if active_links(db, month, pid):
+                    continue
+                decision=db.execute('SELECT 1 FROM ft3_proposal_decisions WHERE month=? AND source_name=? AND kind=? AND status=?',
+                    (month,row['name'],kind,'skipped')).fetchone() if kind!='saving_transfer' else None
+                if decision:continue
                 _validate(db,kind,1,int(cfg['day']),1,cfg['account_id'],cfg['to_account_id'])
                 if pid.startswith('tpl:'):
                     current=db.execute('SELECT account_id FROM ft3_template_plan_items WHERE month=? AND template_id=?',(month,pid[4:])).fetchone()
@@ -181,12 +233,6 @@ def run(hass,today=None):
                     a=db.execute('SELECT opening_date FROM ft_accounts WHERE id=? AND active=1',(aid,)).fetchone()
                     if not a or booked.isoformat()<a['opening_date']:raise HomeAssistantError('Konto am Buchungstag noch nicht eröffnet')
                 ledger._ensure_open(db,booked.isoformat(),ids)
-                # No additional postings if already linked or deliberately marked skipped.
-                if db.execute('''SELECT 1 FROM ft4_plan_actual_links l JOIN ft_transactions t ON t.id=l.transaction_id
-                     WHERE l.month=? AND l.position_id=? AND t.voided=0 LIMIT 1''',(month,pid)).fetchone():continue
-                decision=db.execute('SELECT 1 FROM ft3_proposal_decisions WHERE month=? AND source_name=? AND kind=? AND status=?',
-                    (month,row['name'],kind,'skipped')).fetchone() if kind!='saving_transfer' else None
-                if decision:continue
                 desc=str(row['name'])[:240]
                 if db.execute('''SELECT 1 FROM ft_transactions WHERE booked=? AND account_id=?
                      AND description=? AND kind=? AND amount_cents=? AND voided=0 LIMIT 1''',

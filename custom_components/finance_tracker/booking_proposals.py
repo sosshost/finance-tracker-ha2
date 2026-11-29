@@ -2,6 +2,7 @@
 
 No transaction is created by listing suggestions. Plan values remain unchanged.
 """
+import logging
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -10,6 +11,9 @@ from homeassistant.exceptions import HomeAssistantError
 from .finance_planning import read_planning
 from .ledger import now, validate_day, validate_month, Ledger
 from .plan_actual import SCHEMA as PLAN_ACTUAL_SCHEMA
+from .interest import mapped_position, proposals as interest_proposals
+
+_LOGGER = logging.getLogger(__name__)
 
 SCHEMA = '''CREATE TABLE IF NOT EXISTS ft3_proposal_decisions (
  month TEXT NOT NULL, source_name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -68,12 +72,23 @@ def _actual_for_position(db,month,position_id):
     return int(row['total'] or 0)
 
 
+def _interest_mapped(db, month, position_id):
+    return bool(position_id and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='ft_interest_plan'"
+    ).fetchone() and mapped_position(db, month, position_id))
+
+
 def list_proposals(hass,month):
     month=validate_month(month)
+    try:
+        interest = interest_proposals(hass, month)
+    except (OSError, ValueError, ArithmeticError, sqlite3.Error):
+        _LOGGER.exception("Finance Tracker interest proposals failed")
+        interest = {"open": [], "confirmed": [], "error": True}
     with _db(hass) as db:
         if not _released(db,month):
             return {'month':month,'released':False,'proposals':[],'accounts':[],
-                    'note':'Buchungsvorschläge werden erst nach Freigabe des Monatsplans angezeigt.'}
+                    'interest':interest,'note':'Buchungsvorschläge werden erst nach Freigabe des Monatsplans angezeigt.'}
         rows=_sources(hass,month)
         decisions={(r['source_name'],r['kind']):dict(r) for r in db.execute(
             'SELECT * FROM ft3_proposal_decisions WHERE month=?',(month,))}
@@ -91,6 +106,8 @@ def list_proposals(hass,month):
             kind=r['kind']; raw_amount=r['amount_cents']; key=(r['name'],kind)
             dec=decisions.get(key)
             position_id=r.get('position_id')
+            if _interest_mapped(db, month, position_id):
+                continue
             planned_abs=abs(int(raw_amount))
             planned_cents=(-1 if kind=='expense' else 1)*planned_abs
             position_links=linked.get(position_id,[])
@@ -116,7 +133,7 @@ def list_proposals(hass,month):
                         'status':status,'transaction_id':transaction_id,
                         'transaction_ids':transaction_ids,'linked_transactions':position_links,
                         'issue':None})
-        return {'month':month,'released':True,'proposals':out,'accounts':accounts,
+        return {'month':month,'released':True,'interest':interest,'proposals':out,'accounts':accounts,
                 'note':'Vorschlagsstatus und Restbetrag berücksichtigen ausdrücklich zugeordnete Plan-Ist-Buchungen. Vollständig gedeckte Planpositionen gelten als gebucht.'}
 
 
@@ -138,6 +155,8 @@ def decide(hass,data,actor=None):
     with _db(hass) as db:
         db.execute('BEGIN IMMEDIATE')
         if not _released(db,month):raise HomeAssistantError('Monatsplan ist nicht freigegeben')
+        if _interest_mapped(db, month, position_id):
+            raise HomeAssistantError('Diese Planposition wird über die Zinsgutschrift geprüft und bestätigt')
         old=db.execute('SELECT status,transaction_id FROM ft3_proposal_decisions WHERE month=? AND source_name=? AND kind=?',
                        (month,source_name,kind)).fetchone()
         actual_before=_actual_for_position(db,month,position_id)

@@ -1,9 +1,141 @@
 /* Finance Tracker 3.0 — stable unified navigation, no child remount on tab switch. */
 (() => {
-  if(!window.FTDialog){
-    const openDialog=({title='Finance Tracker',message='',kind='confirm',value='',confirmText, cancelText='Abbrechen'})=>new Promise(resolve=>{
+  // Display only; date inputs, sorting, IDs and API payloads retain ISO values.
+  window.FTDisplayDate = (value, short = false) => {
+    const raw = String(value ?? '');
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    return m ? `${m[3]}.${m[2]}.${short ? '' : m[1]}` : raw;
+  };
+  const ftFonts={system:'system-ui, sans-serif',roboto:'Roboto, sans-serif',arial:'Arial, sans-serif',verdana:'Verdana, sans-serif',trebuchet:'Trebuchet MS, sans-serif',georgia:'Georgia, serif',open_sans:'Open Sans, sans-serif',lato:'Lato, sans-serif',montserrat:'Montserrat, sans-serif',inter:'Inter, sans-serif',nunito:'Nunito, sans-serif',tahoma:'Tahoma, sans-serif',calibri:'Calibri, sans-serif',segoe:'Segoe UI, sans-serif',ubuntu:'Ubuntu, sans-serif',times:'Times New Roman, serif',palatino:'Palatino, serif',courier:'Courier New, monospace',mono:'monospace',serif:'serif'};
+  const ftFontNames={system:'Systemschrift',roboto:'Roboto',arial:'Arial',verdana:'Verdana',trebuchet:'Trebuchet MS',georgia:'Georgia',open_sans:'Open Sans',lato:'Lato',montserrat:'Montserrat',inter:'Inter',nunito:'Nunito',tahoma:'Tahoma',calibri:'Calibri',segoe:'Segoe UI',ubuntu:'Ubuntu',times:'Times New Roman',palatino:'Palatino',courier:'Courier New',mono:'Monospace',serif:'Serif'};
+  const ftDefaults={font:'system',card:'#253747',card2:'#314858',card3:'#3b5566',button:'#3e596c',subheader:'#253747',group:'#314858',start:'#172432',end:'#415b70'};
+  const colorKeys=['card','card2','card3','button','subheader','group','start','end'];
+  const withPalette=base=>{const palette=[],assignments={};for(const k of colorKeys){const value=base[k].toLowerCase();if(!palette.includes(value)&&palette.length<6)palette.push(value);assignments[k]=palette.includes(value)?palette.indexOf(value):null;}while(palette.length<6)palette.push(base.card);return {...base,palette,assignments};};
+  const designDefaults=withPalette(ftDefaults);
+
+  const contrast=color=>{const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]>.179?'#000000':'#ffffff';};
+  // Choose a legible shade of the semantic color against each configured surface.
+  const ftLuminance=color=>{const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2];};
+  const ftRatio=(a,b)=>{const x=ftLuminance(a),y=ftLuminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);};
+  const ftReadable=(color,bg)=>{const base=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));const target=contrast(bg)==='#000000'?0:255;for(let n=0;n<=100;n++){const c='#'+base.map(v=>Math.round(v+(target-v)*n/100).toString(16).padStart(2,'0')).join('');if(ftRatio(c,bg)>=4.5)return c;}return contrast(bg);};
+
+  window.FTDesign = {
+    defaults:designDefaults, fonts:ftFonts, fontNames:ftFontNames, contrast, readable:ftReadable, clone:d=>JSON.parse(JSON.stringify(d)), current:JSON.parse(JSON.stringify(designDefaults)),
+    apply(element, settings){
+      const d={...designDefaults,...settings};
+      if(!ftFonts[d.font]||!colorKeys.every(k=>/^#[0-9a-f]{6}$/i.test(d[k])))return;
+      const light=contrast(d.card)==='#000000';
+      const vars={'--ft-font':ftFonts[d.font],'--ft-text':contrast(d.card),'--ft-secondary':contrast(d.card),'--ft-divider':light?'#81909b':'#607484'};
+      for(const k of colorKeys){vars['--ft-'+k]=d[k];vars['--ft-'+k+'-text']=contrast(d[k]);for(const [role,color] of Object.entries({accent:'#288ad1',good:'#168950',bad:'#d04646',warn:'#bb7900'}))vars['--ft-'+k+'-'+role]=ftReadable(color,d[k]);}
+      for(const [key,value] of Object.entries(vars))element.style.setProperty(key,value);
+      window.FTDesign.current=d;
+    }
+  };
+  window.FTBackgroundStyles = `
+    :host {--card-background-color:var(--ft-card,#253747);--primary-background-color:var(--ft-card,#253747);--secondary-background-color:var(--ft-card,#253747);--primary-text-color:var(--ft-text,#edf3fa);--secondary-text-color:var(--ft-secondary,#b7c7d3);--divider-color:var(--ft-divider,#607484);background:linear-gradient(150deg,var(--ft-start,#172432),var(--ft-end,#415b70));font-family:var(--ft-font,system-ui,sans-serif);}
+    :host *, :host button, :host input, :host select, :host textarea {font-family:var(--ft-font,system-ui,sans-serif)!important;}
+    :is(.panel,.hero,.summary,.card,.draft-dialog,.account-dialog,.ft-month-dialog,.ft-search-dialog,.help-dialog){background-color:var(--ft-card)!important;color:var(--ft-card-text)!important;--primary-text-color:var(--ft-card-text);--secondary-text-color:var(--ft-card-text);--ft-sem-accent:var(--ft-card-accent);--ft-sem-good:var(--ft-card-good);--ft-sem-bad:var(--ft-card-bad);--ft-sem-warn:var(--ft-card-warn);}
+    :is(.tpl-group,.ft22-position,.category-owner,.owner,.ftir-group,.plan-position,.account-booking-card){background-color:var(--ft-card2)!important;color:var(--ft-card2-text)!important;--primary-text-color:var(--ft-card2-text);--secondary-text-color:var(--ft-card2-text);--ft-sem-accent:var(--ft-card2-accent);--ft-sem-good:var(--ft-card2-good);--ft-sem-bad:var(--ft-card2-bad);--ft-sem-warn:var(--ft-card2-warn);}
+    :is(.plan-actual-item,.ftir-account){background-color:var(--ft-card3)!important;color:var(--ft-card3-text)!important;--primary-text-color:var(--ft-card3-text);--secondary-text-color:var(--ft-card3-text);--ft-sem-accent:var(--ft-card3-accent);--ft-sem-good:var(--ft-card3-good);--ft-sem-bad:var(--ft-card3-bad);--ft-sem-warn:var(--ft-card3-warn);}
+    /* Consistent up/down indicators for disclosure controls, driven by their real state. */
+    button[aria-expanded] :is(.ft-list-group-symbol,.tpl-group-symbol,.owner-symbol,.ft-owner-symbol,.change-type-symbol,.proposal-status-symbol){font-size:0!important;display:inline-grid!important;place-items:center!important}
+    button[aria-expanded] :is(.ft-list-group-symbol,.tpl-group-symbol,.owner-symbol,.ft-owner-symbol,.change-type-symbol,.proposal-status-symbol)::before,
+    button[data-detail][aria-expanded]::before{content:"";display:block;box-sizing:border-box;width:9px;height:9px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
+    button[aria-expanded="true"] :is(.ft-list-group-symbol,.tpl-group-symbol,.owner-symbol,.ft-owner-symbol,.change-type-symbol,.proposal-status-symbol)::before,
+    button[data-detail][aria-expanded="true"]::before{transform:translateY(2px) rotate(225deg)}
+    button[data-detail][aria-expanded]{font-size:0!important;display:inline-grid!important;place-items:center!important}
+    details>summary{list-style:none;cursor:pointer}details>summary::-webkit-details-marker{display:none}details>summary::marker{content:""}
+    details>summary::after{content:""!important;color:inherit!important;display:block;float:right;flex:none;width:9px;height:9px;box-sizing:border-box;margin:4px 4px 0 10px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-2px) rotate(45deg)}
+    details[open]>summary::after{transform:translateY(2px) rotate(225deg)}
+    .ft-debit-finding>summary>span[aria-hidden="true"],.ft-debit-diagnostics-toggle>.ft-debit-diagnostics-symbol{display:none!important}
+    /* Rows do not represent separate card surfaces. */
+    :is(.tpl-item,.ft22-line,.cat-row,.compact-account,.ftir-line,.plan-actual-link){background:transparent!important;color:inherit;}
+    .position-table .plan-position-group>td{background:transparent!important;border-top:0!important;border-bottom:0!important;}
+    :is(.finance-head,.ft-page-head,.head,.header,.bar,.sticky-header-group){background:var(--ft-subheader)!important;color:var(--ft-subheader-text)!important;--primary-text-color:var(--ft-subheader-text);--secondary-text-color:var(--ft-subheader-text);--ft-sem-accent:var(--ft-subheader-accent);--ft-sem-good:var(--ft-subheader-good);--ft-sem-bad:var(--ft-subheader-bad);--ft-sem-warn:var(--ft-subheader-warn);}
+    :is(.ft-inline-subnav,.nav,.help-nav) button{background-color:var(--ft-subheader)!important;color:var(--ft-subheader-text)!important;}
+    button:not(:is(.ft22-position-head,.ft-owner-toggle,.owner-toggle,.change-type-toggle,.proposal-status-toggle,.ft-list-group-toggle,.tpl-group-head,.ft-by-account-owner-toggle,.ft-by-account-bank-toggle,[data-tab],[data-sub],[data-view],[data-help-tab])){background-color:var(--ft-button)!important;color:var(--ft-button-text)!important;}
+    :is(.ft22-position-head,.ft-owner-toggle,.owner-toggle,.change-type-toggle,.proposal-status-toggle,.ft-list-group-toggle,.tpl-group-head,.ft-by-account-owner-toggle,.ft-by-account-bank-toggle,.finding-group-title){background-color:var(--ft-group)!important;color:var(--ft-group-text)!important;--primary-text-color:var(--ft-group-text);--secondary-text-color:var(--ft-group-text);--ft-sem-accent:var(--ft-group-accent);--ft-sem-good:var(--ft-group-good);--ft-sem-bad:var(--ft-group-bad);--ft-sem-warn:var(--ft-group-warn);}
+    :is(.tpl-group-head,.ft22-position-head,.ft-owner-toggle,.owner-toggle,.change-type-toggle,.proposal-status-toggle,.ft-list-group-toggle) :is(.tpl-group-name,strong,small){color:var(--ft-group-text)!important;}
+    :is(.ftir-planned,.help-kicker,.help-step,.picker-group,.plan-category-title,.ft-actual-kind-head h3,.category-group-title){color:var(--ft-sem-accent,var(--ft-card-accent))!important;}
+    :is(.good,.positive,.ft22-income-positive,.positive-amount){color:var(--ft-sem-good,var(--ft-card-good))!important;}
+    :is(.bad,.negative,.ft22-over,.negative-amount,.ftir-dialog-error){color:var(--ft-sem-bad,var(--ft-card-bad))!important;}
+    :is(.warn,.warning,.ftir-independent,.ftir-incomplete){color:var(--ft-sem-warn,var(--ft-card-warn))!important;}
+    :is(.muted,.note,.sub,.eyebrow,.ft-actual-count,.ft-actual-position-category,.ft-history-source){color:var(--primary-text-color)!important;}
+    button.ft-trash{color:var(--ft-button-bad)!important;}
+    .wrap > section.panel:has(> .owner){background:transparent!important;color:var(--ft-card-text)!important;}
+    .wrap > section.panel:has(> .owner) > h2{background:var(--ft-card);color:var(--ft-card-text);padding:10px 12px;border-radius:10px;}
+    .wrap > .error{color:#5c1820;background:#f9d8d8;}
+    /* Shared framed subheader. Navigation directly follows the header in three views. */
+    .wrap > :is(.sticky-header-group,.finance-head,.head):has(+ .ft-inline-subnav:not([hidden])){border:1px solid var(--divider-color,#607484)!important;border-bottom:0!important;border-radius:14px 14px 0 0!important;margin:0!important;box-shadow:none!important;}
+    .wrap > .sticky-header-group:has(+ .ft-inline-subnav:not([hidden])) > .ft-page-head{border:0!important;border-radius:13px 13px 0 0!important;margin:0!important;padding:12px!important;box-shadow:none!important;}
+    .wrap > :is(.finance-head,.head):has(+ .ft-inline-subnav:not([hidden])){padding:12px!important;}
+    .wrap > :is(.sticky-header-group,.finance-head,.head) + .ft-inline-subnav:not([hidden]){box-sizing:border-box;background:var(--ft-subheader,#253747)!important;color:var(--ft-subheader-text,#fff);border:1px solid var(--divider-color,#607484)!important;border-top:0!important;border-radius:0 0 14px 14px!important;margin:0 0 14px!important;padding:0 12px 12px!important;}
+    .wrap > .header:has(> .ft-inline-subnav){box-sizing:border-box;border:1px solid var(--divider-color,#607484)!important;border-radius:14px!important;padding:12px!important;margin:0 0 14px!important;box-shadow:none!important;}
+    .wrap > .header > .ft-inline-subnav{margin:0!important;padding:8px 0 0!important;border-top:1px solid var(--divider-color,#607484)!important;border-bottom:0!important;}
+    /* The active navigation choice has a raised surface, not an underline. */
+    :is(.nav,.help-nav,.ft-inline-subnav)>button:is(.active,[aria-selected="true"],[aria-current="page"]){
+      background-color:var(--ft-button,#3e596c)!important;
+      background-image:linear-gradient(180deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,.07) 46%,rgba(0,0,0,.14) 100%)!important;
+      color:var(--ft-button-text,#fff)!important;
+      border-color:var(--divider-color,#607484)!important;
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.34),inset 0 -1px 0 rgba(0,0,0,.25),0 3px 5px rgba(0,0,0,.36)!important;
+      font-weight:700;
+    }
+    :is(.nav,.help-nav,.ft-inline-subnav)>button:is(.active,[aria-selected="true"],[aria-current="page"]):active{box-shadow:inset 0 2px 4px rgba(0,0,0,.30),0 1px 2px rgba(0,0,0,.18)!important;}
+  `;
+  // Shared geometry for the four subheaders and the monthly template view.
+  window.FTHeaderStyles = `
+    :is(.ft-page-head,.header) .title{font-size:23px!important;font-weight:760!important;line-height:1.18!important;letter-spacing:-.5px!important;margin:0 0 4px!important;overflow-wrap:anywhere}
+    :is(.ft-page-head,.header) .sub{font-size:12px!important;line-height:1.35!important;margin:0!important;color:var(--ft-subheader-text)!important}
+    [data-ft-dashboard-header]>[data-ft-dashboard-help]{box-sizing:border-box!important;width:32px!important;min-width:32px!important;height:32px!important;min-height:32px!important;padding:0!important;border-radius:50%!important;align-self:center!important}
+    :is(.ft-page-head,.header) :is(.controls,.month-controls,.months){gap:6px!important;align-items:center!important;justify-content:flex-end!important;min-width:0}
+    :is(.ft-page-head,.header) :is(#prev,#next,#refresh,#reload,#prev-month,#next-month,#refresh-month,#header-booking-search,[data-refresh]){box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 40px!important;width:40px!important;min-width:40px!important;max-width:40px!important;height:40px!important;min-height:40px!important;max-height:40px!important;padding:0!important;border-radius:10px!important}
+    :is(.ft-page-head,.header) :is(.ft-month-trigger,#month-grid-open,.month-trigger){box-sizing:border-box!important;min-width:160px!important;min-height:40px!important;height:40px!important;padding:7px 10px!important;border-radius:10px!important;white-space:nowrap;font-size:14px!important}
+    .ft-inline-subnav:not([hidden]){display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:7px!important}
+    .ft-inline-subnav:not([hidden]) > button{box-sizing:border-box!important;width:100%;min-width:0;min-height:40px!important;padding:8px 7px!important;border-radius:10px!important;font-size:12px!important;line-height:1.3!important;text-align:center;overflow-wrap:anywhere}
+    .wrap > .header > .ft-inline-subnav{padding-top:0!important;border-top:0!important}
+    .closing-metrics>div{min-width:0}.closing-metrics strong{font-variant-numeric:tabular-nums}
+    @media(max-width:390px){:is(.ft-page-head,.header) :is(.controls,.month-controls,.months){gap:5px!important}:is(.ft-page-head,.header) :is(#prev,#next,#refresh,#reload,#prev-month,#next-month,#refresh-month,#header-booking-search,[data-refresh]){flex-basis:36px!important;width:36px!important;min-width:36px!important;max-width:36px!important;height:36px!important;min-height:36px!important;max-height:36px!important}:is(.ft-page-head,.header) :is(.ft-month-trigger,#month-grid-open,.month-trigger){min-width:140px!important;height:36px!important;min-height:36px!important;font-size:12px!important}}
+    @media(max-width:330px){:is(.ft-page-head,.header) :is(.ft-month-trigger,#month-grid-open,.month-trigger){min-width:125px!important}}
+    /* One responsive five-control month bar across the main views. */
+    :is(.ft-page-head,.header) :is(.controls,.month-controls,.months):has([data-context-search],#header-booking-search){display:flex!important;flex-wrap:nowrap!important;width:100%!important;max-width:440px!important;margin-left:auto!important;gap:6px!important}
+    :is(.ft-page-head,.header) :is([data-context-search],[data-month-prev],[data-month-next]){box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 40px!important;width:40px!important;min-width:40px!important;max-width:40px!important;height:40px!important;min-height:40px!important;max-height:40px!important;padding:0!important;border-radius:10px!important}
+    :is(.ft-page-head,.header) :is(.controls,.month-controls,.months):has([data-context-search],#header-booking-search) :is(.ft-month-picker,#month-grid-open,.month-trigger){flex:1 1 0!important;min-width:0!important;max-width:none!important}
+    :is(.ft-page-head,.header) .ft-month-picker .ft-month-trigger{width:100%!important;min-width:0!important}
+    .closing-controls .months:has([data-context-search]){grid-column:1/-1!important;grid-row:1!important}
+    @media(max-width:390px){:is(.ft-page-head,.header) :is(.controls,.month-controls,.months):has([data-context-search],#header-booking-search){gap:5px!important}:is(.ft-page-head,.header) :is([data-context-search],[data-month-prev],[data-month-next]){flex-basis:36px!important;width:36px!important;min-width:36px!important;max-width:36px!important;height:36px!important;min-height:36px!important;max-height:36px!important}:is(.ft-page-head,.header) :is(.controls,.month-controls,.months):has([data-context-search],#header-booking-search) :is(#month-grid-open,.month-trigger,.ft-month-trigger){min-width:0!important;padding:4px 6px!important;font-size:12px!important}}
+    :is(.ft-page-head,.header) .controls[hidden]{display:none!important}
+    :is(.ft-page-head,.header) svg[data-ft-month-icon]{display:block;width:24px;height:24px;flex:none;stroke:currentColor}
+
+  `;
+  window.FTButtonStyles = `
+/* HA2.0: action controls are gently raised; navigation is flat. */
+button:not(:disabled):not([aria-disabled="true"]):not(:is(.ft22-position-head,.ft-owner-toggle,.owner-toggle,.change-type-toggle,.proposal-status-toggle,.ft-list-group-toggle,.tpl-group-head,.ft-by-account-owner-toggle,.ft-by-account-bank-toggle)) {
+  background-image:linear-gradient(to bottom,rgba(255,255,255,.075),transparent 48%,rgba(0,0,0,.055));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 1px 3px rgba(0,0,0,.20);
+}
+button:not(:disabled):not([aria-disabled="true"]):active {box-shadow:inset 0 2px 3px rgba(0,0,0,.20);}
+button:disabled,button[aria-disabled="true"] {box-shadow:none;background-image:none;}
+button:is(.ft22-position-head,.ft-owner-toggle,.owner-toggle,.change-type-toggle,.proposal-status-toggle,.ft-list-group-toggle,.tpl-group-head,.ft-by-account-owner-toggle,.ft-by-account-bank-toggle) {background-image:none!important;box-shadow:none!important;}
+:is(.nav,.help-nav,.ft-inline-subnav) button,button[data-tab],button[data-sub],button[data-view] {
+  background-image:none!important;box-shadow:none!important;
+  border-color:var(--divider-color,#394657);background-color:var(--secondary-background-color,#243142);
+  color:var(--primary-text-color,#e8edf3);
+}
+:is(.nav,.help-nav,.ft-inline-subnav) button:is(.active,[aria-selected="true"],[aria-current="page"]),button[data-view].active,button[data-tab][aria-selected="true"] {
+  background-image:none!important;box-shadow:inset 0 -2px 0 var(--primary-color,#4c9aff)!important;
+  background-color:var(--card-background-color,#1e293b);color:var(--primary-text-color,#edf3fa);
+  border-color:var(--primary-color,#4c9aff);font-weight:700;
+}
+button:focus-visible {outline:2px solid var(--primary-color,#4c9aff);outline-offset:2px;}
+button.ft-pencil svg,button.ft-trash svg {width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+`;
+  if(!window.FTDialog?.choose){
+    const openDialog=({title='Finance Tracker',message='',kind='confirm',value='',confirmText, cancelText='Abbrechen', options=[]})=>new Promise(resolve=>{
       const dlg=document.createElement('dialog');
       dlg.setAttribute('aria-label',title);
+      window.FTDesign.apply(dlg,window.FTDesign.current);
+      dlg.style.cssText += ';font-family:var(--ft-font);--card-background-color:var(--ft-card);--primary-background-color:var(--ft-card);--secondary-background-color:var(--ft-card);--primary-text-color:var(--ft-text);--secondary-text-color:var(--ft-secondary);--divider-color:var(--ft-divider)';
       dlg.innerHTML=`<style>
         dialog{border:0;padding:0;background:transparent;color:var(--primary-text-color,#e8edf3);max-width:min(92vw,520px);width:100%}
         dialog::backdrop{background:rgba(0,0,0,.58);backdrop-filter:blur(1.5px)}
@@ -12,12 +144,16 @@
         .ftd-kicker{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--primary-color,#38a6d1);font-weight:800}
         .ftd-title{margin-top:3px;font-size:16px;font-weight:750}
         .ftd-body{padding:18px;white-space:pre-wrap;line-height:1.45;color:var(--primary-text-color,#e8edf3)}
+        .ftd-choices{display:grid;gap:6px;max-height:min(55dvh,430px);overflow:auto;overscroll-behavior:contain}.ftd-choices button{text-align:left;overflow-wrap:anywhere;white-space:normal}.ftd-choices button[aria-pressed=true]{border-color:var(--primary-color,#38a6d1)}
         .ftd-input{width:100%;margin-top:14px;padding:11px 12px;border-radius:10px;border:1px solid var(--divider-color,#4a4a4a);background:var(--secondary-background-color,#151515);color:inherit;font:inherit}
         .ftd-actions{display:flex;justify-content:flex-end;gap:9px;padding:0 18px 18px}
         button{font:inherit;min-height:40px;padding:9px 16px;border-radius:10px;border:1px solid var(--divider-color,#454545);background:transparent;color:inherit;cursor:pointer}
         button.primary{background:var(--primary-color,#38a6d1);color:#fff;border-color:transparent;font-weight:700}
         button:focus-visible,.ftd-input:focus-visible{outline:2px solid var(--primary-color,#38a6d1);outline-offset:2px}
       button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;font-size:17px!important;line-height:1!important;border-radius:8px!important}button.ft-trash{color:#fca5a5!important;border:1px solid #b45353!important}
+
+.ftd button:not(:disabled){background-color:var(--ft-button)!important;color:var(--ft-button-text)!important;background-image:linear-gradient(to bottom,rgba(255,255,255,.075),transparent 48%,rgba(0,0,0,.055));box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 1px 3px rgba(0,0,0,.20)}
+.ftd button:not(:disabled):active{box-shadow:inset 0 2px 4px rgba(0,0,0,.27)}
 </style><section class="ftd"><header class="ftd-head"><div class="ftd-kicker">Finance Tracker</div><div class="ftd-title"></div></header><div class="ftd-body"><div class="ftd-message"></div></div><div class="ftd-actions"></div></section>`;
       dlg.querySelector('.ftd-title').textContent=title;
       dlg.querySelector('.ftd-message').textContent=message;
@@ -25,12 +161,37 @@
       let input=null;
       if(kind==='prompt'){input=document.createElement('input');input.className='ftd-input';input.value=value??'';input.autocomplete='off';body.appendChild(input);}
       const finish=result=>{if(dlg.open)dlg.close();dlg.remove();resolve(result);};
+      if(kind==='choose'){
+        const list=document.createElement('div');
+        list.className='ftd-choices';
+        for(const option of options){
+          const item=document.createElement('button');item.type='button';
+          const selected=String(option.id)===String(value);
+          item.textContent=option.name+(selected?' ✓':'');
+          item.setAttribute('aria-pressed',String(selected));item.addEventListener('click',()=>finish(option.id));
+          list.append(item);
+        }
+        body.append(list);
+        if(options.length>18){
+          const search=document.createElement('input');search.className='ftd-input';search.type='search';
+          search.placeholder='Auswahl suchen';search.setAttribute('aria-label','Auswahl suchen');
+          search.addEventListener('input',()=>{const query=search.value.trim().toLocaleLowerCase('de-DE');[...list.children].forEach(item=>item.hidden=!item.textContent.toLocaleLowerCase('de-DE').includes(query));});
+          body.insertBefore(search,list);
+        }
+        const cancel=document.createElement('button');cancel.type='button';cancel.textContent=cancelText;
+        cancel.onclick=()=>finish(null);actions.append(cancel);
+        dlg.addEventListener('cancel',e=>{e.preventDefault();finish(null);});
+        document.body.appendChild(dlg);dlg.showModal();
+        queueMicrotask(()=>(list.querySelector('[aria-pressed=true]')||list.firstElementChild||cancel).focus());
+        return;
+      }
       if(kind!=='alert'){const cancel=document.createElement('button');cancel.type='button';cancel.textContent=cancelText;cancel.addEventListener('click',()=>finish(kind==='prompt'?null:false));actions.appendChild(cancel);}
       const ok=document.createElement('button');ok.type='button';ok.className='primary';ok.textContent=confirmText||(kind==='prompt'?'Übernehmen':kind==='alert'?'OK':'Bestätigen');ok.addEventListener('click',()=>finish(kind==='prompt'?input.value:true));actions.appendChild(ok);
       dlg.addEventListener('cancel',e=>{e.preventDefault();finish(kind==='prompt'?null:kind==='alert'?true:false);});
       document.body.appendChild(dlg);dlg.showModal();queueMicrotask(()=>{(input||ok).focus();});
     });
     window.FTDialog={
+      choose:(title,options,value)=>openDialog({title,options,value,kind:'choose'}),
       confirm:(title,message,opts={})=>openDialog({title,message,kind:'confirm',...opts}),
       prompt:(title,message,opts={})=>openDialog({title,message,kind:'prompt',value:opts.value??'',...opts}),
       alert:(title,message,opts={})=>openDialog({title,message,kind:'alert',...opts})
@@ -39,7 +200,7 @@
   // Use HA's authenticated admin WebSocket commands, never direct storage writes.
   const dashboardPath='dashboard-finanzen';
   const resourcePath='/api/finance_tracker/ui/main.js';
-  const buildVersion='4.3.1';
+  const buildVersion='4.4.0';
   const servedVersion='__FT_MANIFEST_VERSION__';
   const resourceUrl=resourcePath+'?v='+buildVersion.replace(/[.-]/g,'_');
   const initialDashboard={"title":"Finanzen","views":[{"title":"Monatsübersicht","path":"monatsuebersicht","icon":"mdi:wallet","type":"panel","cards":[{"type":"custom:finance-tracker-card","view":"ledger","dashboard_path":"dashboard-finanzen"}]},{"title":"Finanzplanung","path":"finanzplanung","icon":"mdi:chart-line","type":"panel","cards":[{"type":"custom:finance-tracker-card","view":"planning","dashboard_path":"dashboard-finanzen"}]},{"title":"Stammdaten","path":"stammdaten","icon":"mdi:database","type":"panel","cards":[{"type":"custom:finance-tracker-card","view":"master","dashboard_path":"dashboard-finanzen"}]},{"title":"Abschluss","path":"abschluss","icon":"mdi:clipboard-check-outline","type":"panel","cards":[{"type":"custom:finance-tracker-card","view":"closing","dashboard_path":"dashboard-finanzen"}]}]};
@@ -70,7 +231,7 @@
     if(navigator.locks?.request)return navigator.locks.request('finance-tracker-dashboard-setup',run);
     return run();
   }
-  const tag = 'finance-tracker-unified-panel-v431';
+  const tag = 'finance-tracker-unified-panel-v440';
   if (customElements.get(tag)) return;
   class Unified extends HTMLElement {
     constructor() {
@@ -78,8 +239,11 @@
       this.attachShadow({mode:'open'});
       this.active='ledger'; this.planningSubview='planning'; this.ledgerSubview='overview'; this.masterSubview='accounts'; this.ready=false; this.started=false;
       this.error=''; this._hass=null;
+      this._designInitialized=false;
+      this.addEventListener('ft-design-change',e=>{this._designRevision=(this._designRevision||0)+1;window.FTDesign.apply(this,e.detail);});
     }
     connectedCallback() {
+      if(!this._designInitialized){window.FTDesign.apply(this,designDefaults);this._designInitialized=true;}
       this.renderShell();
       this._headerCollapsed=false;
       this._scrollOrigin=null;
@@ -160,6 +324,15 @@
     }
     set hass(h) {
       this._hass=h;
+      const userId=h?.user?.id;
+      if(userId && this._designUser!==userId){
+        this._designUser=userId;
+        window.FTDesign.apply(this,designDefaults);this._designInitialized=true;
+        const revision=this._designRevision||0;
+        h.callWS({type:'finance_tracker/design',op:'get'}).then(settings=>{
+          if(this._designUser===userId && (this._designRevision||0)===revision){window.FTDesign.apply(this,settings);const ledger=this.shadowRoot?.querySelector('#ledger > *');if(ledger?.tab==='design'&&!ledger._designDirty){ledger._designDraft=window.FTDesign.clone(settings);ledger.render?.();}}
+        }).catch(error=>console.warn('Finance Tracker: Design konnte nicht geladen werden',error));
+      }
       this._maybeProvisionDashboard();
       if (h && this.isConnected && !this.started) this.load();
       else this.passHass();
@@ -185,12 +358,13 @@
       this.started=true;
       this.error='';
       const modules=[
-        ['finance-tracker-panel-v431','/api/finance_tracker/ui/ledger.js?v=4_3_1'],
-        ['finance-tracker-planning-panel-v431','/api/finance_tracker/ui/planning.js?v=4_3_1'],
-        ['finance-tracker-templates-panel-v431','/api/finance_tracker/ui/templates.js?v=4_3_1'],
-        ['finance-tracker-closing-panel-v431','/api/finance_tracker/ui/closing.js?v=4_3_1']
+        ['finance-tracker-panel-v440','/api/finance_tracker/ui/ledger.js?v=4_4_0'],
+        ['finance-tracker-planning-panel-v440','/api/finance_tracker/ui/planning.js?v=4_4_0'],
+        ['finance-tracker-templates-panel-v440','/api/finance_tracker/ui/templates.js?v=4_4_0'],
+        ['finance-tracker-closing-panel-v440','/api/finance_tracker/ui/closing.js?v=4_4_0']
       ];
       try {
+        if(!window.FTInterest) await import('/api/finance_tracker/ui/interest.js?v='+buildVersion.replace(/[.-]/g,'_'));
         for(const [name,url] of modules) {
           if(customElements.get(name))continue;
           let lastError=null;
@@ -258,6 +432,8 @@
         [hidden]{display:none!important}
         @media(max-width:540px){.bar{padding:10px}.inner{gap:8px;padding-right:0}.brand{font-size:16px}.nav{width:100%;margin-left:0}.nav button{padding:9px 5px;font-size:12px;min-width:0}.help-body{padding:12px}}
       button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;font-size:17px!important;line-height:1!important;border-radius:8px!important}button.ft-trash{color:#fca5a5!important;border:1px solid #b45353!important}
+${window.FTButtonStyles}
+${window.FTBackgroundStyles}
 </style>
       <header class="bar"><div class="inner"><div><div class="brand">Finance Tracker <span class="tag">__FT_MANIFEST_VERSION__</span></div><div class="tag">Haushaltsfinanzen · HA2.0</div></div><button type="button" id="help-open" class="help-button" aria-label="Hilfe öffnen" title="Hilfe">?</button>
       <nav class="nav" aria-label="Finance Tracker Bereiche">
@@ -268,7 +444,7 @@
       </nav></div></header>
       <div id="status" class="info" role="status">Oberfläche wird geladen …</div>
       <div id="content" hidden><section id="templates" aria-label="Monatsvorlage" hidden></section><section id="planning" aria-label="Finanzplanung" hidden></section><section id="ledger" aria-label="Monatsübersicht"></section><section id="closing" aria-label="Abschluss" hidden></section></div>
-      <div id="help-overlay" class="help-overlay" hidden><div class="help-backdrop" data-help-close></div><section class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title"><header class="help-head"><div><div class="tag">Finance Tracker __FT_MANIFEST_VERSION__</div><strong id="help-title">Anwenderhandbuch</strong></div><button type="button" data-help-close aria-label="Hilfe schließen">✕</button></header><nav class="help-nav" role="tablist" aria-label="Hilfekapitel"><button type="button" role="tab" id="help-tab-0" data-help-tab="0" aria-controls="help-page-0" aria-selected="false" tabindex="-1"><span aria-hidden="true">◎</span> Ersteinrichtung & Grundlagen</button><button type="button" role="tab" id="help-tab-1" data-help-tab="1" aria-controls="help-page-1" aria-selected="false" tabindex="-1"><span aria-hidden="true">▤</span> Stammdaten</button><button type="button" role="tab" id="help-tab-2" data-help-tab="2" aria-controls="help-page-2" aria-selected="false" tabindex="-1"><span aria-hidden="true">▥</span> Finanzplanung</button><button type="button" role="tab" id="help-tab-3" data-help-tab="3" aria-controls="help-page-3" aria-selected="false" tabindex="-1"><span aria-hidden="true">▣</span> Monatsübersicht</button><button type="button" role="tab" id="help-tab-4" data-help-tab="4" aria-controls="help-page-4" aria-selected="false" tabindex="-1"><span aria-hidden="true">✓</span> Abschluss</button></nav><div class="help-body"><article class="help-page" id="help-page-0" role="tabpanel" aria-labelledby="help-tab-0" tabindex="0" hidden><div class="help-kicker">KAPITEL 00</div><h2>Erste Schritte</h2><p>Vom Startsaldo zum ersten abgeschlossenen Monat.</p><section class="help-section"><h3>0.1 Einrichtung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Inhaber</strong><small>Personen anlegen</small></div><div role="listitem"><span class="help-step">02</span><strong>Konten</strong><small>Bank, Konto und Startsaldo</small></div><div role="listitem"><span class="help-step">03</span><strong>Kategorien</strong><small>Einnahmen und Ausgaben strukturieren</small></div><div role="listitem"><span class="help-step">04</span><strong>Planung</strong><small>Vorlage und Monatsplan</small></div><div role="listitem"><span class="help-step">05</span><strong>Buchen</strong><small>Geldbewegungen erfassen</small></div><div role="listitem"><span class="help-step">06</span><strong>Abschluss</strong><small>Salden abgleichen</small></div></div><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Startsaldo zum Eröffnungsdatum erfassen. Bereits darin enthaltene Umsätze nicht erneut buchen.</p></aside></section><section class="help-section"><h3>0.2 Das Datenmodell</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Ein Konto, zwei Buchungen</strong><dl class="help-rows"><div><dt>Startsaldo</dt><dd>1.000 €</dd></div><div><dt>Einnahme</dt><dd>+ 500 €</dd></div><div><dt>Ausgabe</dt><dd>− 200 €</dd></div><div><dt>Saldo</dt><dd>1.300 €</dd></div></dl></div><p>Konten zeigen, wo Geld liegt. Kategorien zeigen, wofür Geld verwendet wird. Planpositionen zeigen, was erwartet wird. Eine Umbuchung verändert die Verteilung zwischen Konten, nicht das Gesamtvermögen.</p></section><section class="help-section"><h3>0.3 Symbole und Bedienung</h3><dl class="help-rows"><div><dt>✎</dt><dd>Bearbeiten</dd></div><div><dt>🗑</dt><dd>Löschen / Storno / Archivierung je Kontext</dd></div><div><dt>＋</dt><dd>Hinzufügen</dd></div><div><dt>⌕</dt><dd>Buchung suchen</dd></div><div><dt>↻</dt><dd>Aktualisieren</dd></div><div><dt>＋ / −</dt><dd>Gruppe öffnen / schließen</dd></div></dl></section></article><article class="help-page" id="help-page-1" role="tabpanel" aria-labelledby="help-tab-1" tabindex="0" hidden><div class="help-kicker">KAPITEL 01</div><h2>Stammdaten verwalten</h2><p>Stabile Grundlagen für Buchungen, Planung und historische Auswertungen.</p><section class="help-section"><h3>1.1 Kontoinhaber und Konten</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Inhaber</strong><small>Person zuordnen</small></div><div role="listitem"><span class="help-step">02</span><strong>Bank</strong><small>Konten gruppieren</small></div><div role="listitem"><span class="help-step">03</span><strong>Konto</strong><small>Typ, Datum, Startbestand</small></div></div><p>Favoriten erleichtern die Auswahl. Kontospezifische Toleranz und Automatikfreigabe im Bearbeitungsdialog pflegen. Inhaber mit Konten können nicht gelöscht werden.</p></section><section class="help-section"><h3>1.2 Konten löschen oder archivieren</h3><p>Papierkorb für unreferenzierte Konten ohne Eröffnungsbestand. Bei historischen Buchungen Konto ausgleichen und im Bearbeitungsdialog archivieren; weitere Referenzen können dies sperren. Archivierte Konten lassen sich reaktivieren.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Umbuchungen benötigen zwei unterschiedliche Konten; automatische Umbuchungen benötigen beide Freigaben.</p></aside></section><section class="help-section"><h3>1.3 Kategorien und Hierarchie</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Ausgaben</strong><dl class="help-rows"><div><dt>Oberkategorie</dt><dd>Versicherungen</dd></div><div><dt>Unterkategorie</dt><dd>Kfz-Versicherung</dd></div><div><dt>Unterkategorie</dt><dd>Hausrat</dd></div></dl></div><p>Ober- und Unterkategorien nach Buchungsart pflegen. Stift bearbeitet, Plus ergänzt, Papierkorb prüft Referenzen.</p><div class="help-decision"><strong>Bestehende Referenzen?</strong><div><span>Nein → Löschen</span><span>Ja → Archivieren</span></div></div><p>Archivierte Kategorien bleiben historisch erhalten und stehen für neue Zuordnungen nicht zur Verfügung. Bei archivierter Oberkategorie zuerst diese reaktivieren.</p></section></article><article class="help-page" id="help-page-2" role="tabpanel" aria-labelledby="help-tab-2" tabindex="0" hidden><div class="help-kicker">KAPITEL 02</div><h2>Finanzen vorausschauend planen</h2><p>Vorlagen, Monatsplan, tatsächliche Buchungen und Abweichungen im Zusammenhang.</p><section class="help-section"><h3>2.1 Planungskreislauf</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Monatsvorlage</strong><small>Wiederkehrende Positionen</small></div><div role="listitem"><span class="help-step">02</span><strong>Monatsplanung</strong><small>Individueller Entwurf</small></div><div role="listitem"><span class="help-step">03</span><strong>Freigabe</strong><small>Vorschläge erzeugen</small></div><div role="listitem"><span class="help-step">04</span><strong>Buchungen</strong><small>Ist erfassen und zuordnen</small></div><div role="listitem"><span class="help-step">05</span><strong>Plan-Ist</strong><small>Abweichungen auswerten</small></div></div></section><section class="help-section"><h3>2.2 Monatsvorlage und Monatsplanung</h3><p>Vorlage individuell oder aus Planentwurf erstellen. Gültige Kalendermonate auswählen. Neuen Monatsplan aus aktuellen Vorlagen erstellen, Positionen prüfen und ergänzen.</p><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Quartalsweise Zahlung</strong><div class="help-months"><span class="on">Jan</span><span class="">Feb</span><span class="">Mär</span><span class="on">Apr</span><span class="">Mai</span><span class="">Jun</span><span class="on">Jul</span><span class="">Aug</span><span class="">Sep</span><span class="on">Okt</span><span class="">Nov</span><span class="">Dez</span></div></div><p>Grün markiert die gewählten Monate. Bei Lastschrift Konto und Buchungstag, bei Umbuchung zusätzlich Zielkonto angeben. Automatik nur bei verlässlichen Beträgen und freigegebenen Konten verwenden.</p></section><section class="help-section"><h3>2.3 Plan-Ist-Vergleich</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Lebensmittel · Plan 400 € / Ist 320 €</strong><div class="help-meter"><span style="width:80%"></span></div><dl class="help-rows"><div><dt>Verbraucht</dt><dd>80 %</dd></div><div><dt>Verfügbar</dt><dd>80 €</dd></div></dl></div><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Mobilität · Plan 200 € / Ist 240 €</strong><div class="help-meter over"><span style="width:100%"></span></div><dl class="help-rows"><div><dt>Überschreitung</dt><dd>40 €</dd></div></dl></div><p>Planpositionen und Ist-Buchungen vergleichen; fehlende Zuordnungen im Buchungsdialog ergänzen. Einnahmen und Ausgaben getrennt bewerten.</p></section><section class="help-section"><h3>2.4 Monatsentwicklung</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Kategorieentwicklung</strong><svg class="help-chart" viewBox="0 0 320 150" role="img" aria-label="Beispiel: Ausgaben Wohnen konstant, Mobilität schwankend; April Plan"><g stroke="currentColor" opacity=".15"><path d="M38 20H306M38 55H306M38 90H306M38 125H306"/></g><g fill="currentColor" font-size="10"><text x="3" y="23">600 €</text><text x="3" y="93">200 €</text><text x="20" y="128">0</text><text x="45" y="144">Jan</text><text x="125" y="144">Feb</text><text x="205" y="144">Mär</text><text x="285" y="144">Apr</text></g><path d="M55 38L135 38L215 38" stroke="#38a6d1" stroke-width="3" fill="none"/><path d="M215 38L295 38" stroke="#38a6d1" stroke-width="3" stroke-dasharray="5 4"/><path d="M55 90L135 73L215 99" stroke="#e5a34b" stroke-width="3" fill="none"/><path d="M215 99L295 82" stroke="#e5a34b" stroke-width="3" stroke-dasharray="5 4"/></svg><div class="help-legend"><span style="color:#38a6d1">● Wohnen</span><span style="color:#e5a34b">● Mobilität</span></div></div><p>Separate Diagramme für Einnahmen und Ausgaben. Kategorie-Buttons im 3-Spalten-Raster filtern die Linien. Das 6×2-Raster lässt sich über drei Kalenderjahre verschieben; maximal zwölf Monate sind gleichzeitig auswählbar. Januar trägt die Jahreszahl. Durchgezogen und gefüllt: Abschlusswerte; gestrichelt und offen: Planwerte. Fehlende Monate bleiben Lücken. Umbuchungen sind ausgeschlossen.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Die aktuelle Kategoriehierarchie bestimmt die historische Gruppierung. Die beiden weiteren Kacheln heißen Monatsbilanz und Monatsvergleich. Alle drei Kacheln sind beim Aufruf und Aktualisieren geschlossen.</p></aside></section></article><article class="help-page" id="help-page-3" role="tabpanel" aria-labelledby="help-tab-3" tabindex="0" hidden><div class="help-kicker">KAPITEL 03</div><h2>Geldbewegungen erfassen</h2><p>Buchungen korrekt erfassen, zuordnen und nachvollziehen.</p><section class="help-section"><h3>3.1 Buchungen und Zuordnung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Art</strong><small>Einnahme, Ausgabe oder Umbuchung</small></div><div role="listitem"><span class="help-step">02</span><strong>Datum und Konto</strong><small>Buchungszeitpunkt und Geldquelle</small></div><div role="listitem"><span class="help-step">03</span><strong>Betrag und Text</strong><small>Positiver Betrag, Beschreibung</small></div><div role="listitem"><span class="help-step">04</span><strong>Kategorie / Plan</strong><small>Passende Zuordnung</small></div><div role="listitem"><span class="help-step">05</span><strong>Speichern</strong><small>Buchung kontrollieren</small></div></div><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Umbuchung 150 €</strong><div class="help-transfer"><span>Girokonto<br><b>−150 €</b></span><strong>→</strong><span>Sparkonto<br><b>+150 €</b></span></div><dl class="help-rows"><div><dt>Gesamtveränderung</dt><dd>0 €</dd></div></dl></div><p>Buchungen nach Kategorie oder Konto öffnen; Stift bearbeitet, Papierkorb startet Storno mit Bestätigung. Beide Seiten einer Umbuchung werden gemeinsam storniert.</p></section><section class="help-section"><h3>3.2 Vorschläge aus Planung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Offen</strong><small>Freigegebene Planposition prüfen</small></div><div role="listitem"><span class="help-step">02</span><strong>Bestätigen</strong><small>Konto, Betrag und Kategorie prüfen</small></div><div role="listitem"><span class="help-step">03</span><strong>Gebucht / entfällt</strong><small>Status kontrollieren und bei Bedarf nacharbeiten</small></div></div><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Automatische Verbuchung ist keine Bankbestätigung.</p></aside></section><section class="help-section"><h3>3.3 Kontostände</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Monatlicher Kontosaldo</strong><dl class="help-rows"><div><dt>Monatsbeginn</dt><dd>1.000 €</dd></div><div><dt>Zuflüsse</dt><dd>+ 500 €</dd></div><div><dt>Abflüsse</dt><dd>− 200 €</dd></div><div><dt>Stichtag</dt><dd>1.300 €</dd></div></dl></div><p>Kontoinhaber und Bankgruppen öffnen. Konto antippen öffnet die gefilterte Buchungshistorie. Saldenbestätigung erfolgt im Abschluss.</p></section><section class="help-section"><h3>3.4 Buchungshistorie und Suche</h3><p>Monat, Inhaber und Konto filtern. Beide Filter wirken auf Chronik und Änderungen. Umbuchungen erscheinen bei Quell- und Zielkonto. Aktualisieren setzt die Filter zurück.</p><dl class="help-rows"><div><dt>Chronik</dt><dd>Aktive Buchungen nach Datum, neueste zuerst; Ersteller soweit erfasst</dd></div><div><dt>Änderungen</dt><dd>Vorher/Nachher, Grund, Bearbeiter und Zeitpunkt; maximal 500 Ereignisse</dd></div><div><dt>Suche</dt><dd>Bezeichnung oder Betrag suchen; Treffer zur Bearbeitung öffnen</dd></div></dl><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Gesperrte oder stornierte Buchungen sind nicht bearbeitbar. Storno entfernt aktive Saldenwirkung und löst Plan-Ist-Verknüpfungen.</p></aside></section></article><article class="help-page" id="help-page-4" role="tabpanel" aria-labelledby="help-tab-4" tabindex="0" hidden><div class="help-kicker">KAPITEL 04</div><h2>Monat prüfen und abschließen</h2><p>Ein geführter Abgleich zwischen Finanztracker und tatsächlichen Kontoständen.</p><section class="help-section"><h3>4.1 Abschlussworkflow</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Kontenabgleich</strong><small>Berechneten und tatsächlichen Saldo vergleichen</small></div><div role="listitem"><span class="help-step">02</span><strong>Prüfbefunde</strong><small>Abweichungen und Lastschriften prüfen</small></div><div role="listitem"><span class="help-step">03</span><strong>Ergebnis</strong><small>Bilanz und Plan-Ist-Abweichung bewerten</small></div><div role="listitem"><span class="help-step">04</span><strong>Abschluss</strong><small>Voraussetzungen erfüllen und bestätigen</small></div></div></section><section class="help-section"><h3>4.2 Kontenabgleich</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Differenz erkennen</strong><dl class="help-rows"><div><dt>Berechneter Saldo</dt><dd>1.300 €</dd></div><div><dt>Kontoauszug</dt><dd>1.280 €</dd></div><div><dt>Differenz</dt><dd>−20 €</dd></div></dl></div><p>Tatsächlichen Monatsendsaldo eingeben. Differenzen anhand des Kontoauszugs prüfen. Buchungen prüfen / korrigieren öffnet die passende Buchungshistorie. Bestätigte Konten sind gesperrt.</p></section><section class="help-section"><h3>4.3 Prüfbefunde</h3><p>Gruppen nach Inhaber öffnen. Detaildialog erklärt den Befund. Je nach Befund stehen Stift und Papierkorb zur Verfügung. Erwartete Lastschriften und tatsächliche Buchungen vergleichen; Plan-Ist-Zuordnungen kontrollieren. Aktualisieren lädt den Prüfstand neu.</p></section><section class="help-section"><h3>4.4 Abschluss und Korrekturen</h3><p>Abschlussstatus, erfasste Konten und offene Fehler prüfen. Abschluss bestätigen ist nur bei erfüllten Voraussetzungen verfügbar. Abschlusskorrekturen zeigen protokollierte Änderungen und Differenzen vorher/nachher.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Keine Bankbestätigung durch Automatik ersetzen. Bei gesperrten Buchungen die vorgesehenen Abschluss- und Korrekturwege verwenden.</p></aside></section></article></div></section></div>`;
+      <div id="help-overlay" class="help-overlay" hidden><div class="help-backdrop" data-help-close></div><section class="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title"><header class="help-head"><div><div class="tag">Finance Tracker __FT_MANIFEST_VERSION__</div><strong id="help-title">Anwenderhandbuch</strong></div><button type="button" data-help-close aria-label="Hilfe schließen">✕</button></header><nav class="help-nav" role="tablist" aria-label="Hilfekapitel"><button type="button" role="tab" id="help-tab-0" data-help-tab="0" aria-controls="help-page-0" aria-selected="false" tabindex="-1"><span aria-hidden="true">◎</span> Ersteinrichtung & Grundlagen</button><button type="button" role="tab" id="help-tab-1" data-help-tab="1" aria-controls="help-page-1" aria-selected="false" tabindex="-1"><span aria-hidden="true">▤</span> Stammdaten</button><button type="button" role="tab" id="help-tab-2" data-help-tab="2" aria-controls="help-page-2" aria-selected="false" tabindex="-1"><span aria-hidden="true">▥</span> Finanzplanung</button><button type="button" role="tab" id="help-tab-3" data-help-tab="3" aria-controls="help-page-3" aria-selected="false" tabindex="-1"><span aria-hidden="true">▣</span> Monatsübersicht</button><button type="button" role="tab" id="help-tab-4" data-help-tab="4" aria-controls="help-page-4" aria-selected="false" tabindex="-1"><span aria-hidden="true">✓</span> Abschluss</button></nav><div class="help-body"><article class="help-page" id="help-page-0" role="tabpanel" aria-labelledby="help-tab-0" tabindex="0" hidden><div class="help-kicker">KAPITEL 00</div><h2>Erste Schritte</h2><p>Vom Startsaldo zum ersten abgeschlossenen Monat.</p><section class="help-section"><h3>0.1 Einrichtung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Inhaber</strong><small>Personen anlegen</small></div><div role="listitem"><span class="help-step">02</span><strong>Konten</strong><small>Bank, Konto und Startsaldo</small></div><div role="listitem"><span class="help-step">03</span><strong>Kategorien</strong><small>Einnahmen und Ausgaben strukturieren</small></div><div role="listitem"><span class="help-step">04</span><strong>Planung</strong><small>Vorlage und Monatsplan</small></div><div role="listitem"><span class="help-step">05</span><strong>Buchen</strong><small>Geldbewegungen erfassen</small></div><div role="listitem"><span class="help-step">06</span><strong>Abschluss</strong><small>Salden abgleichen</small></div></div><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Startsaldo zum Eröffnungsdatum erfassen. Bereits darin enthaltene Umsätze nicht erneut buchen.</p></aside></section><section class="help-section"><h3>0.2 Das Datenmodell</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Ein Konto, zwei Buchungen</strong><dl class="help-rows"><div><dt>Startsaldo</dt><dd>1.000 €</dd></div><div><dt>Einnahme</dt><dd>+ 500 €</dd></div><div><dt>Ausgabe</dt><dd>− 200 €</dd></div><div><dt>Saldo</dt><dd>1.300 €</dd></div></dl></div><p>Konten zeigen, wo Geld liegt. Kategorien zeigen, wofür Geld verwendet wird. Planpositionen zeigen, was erwartet wird. Eine Umbuchung verändert die Verteilung zwischen Konten, nicht das Gesamtvermögen.</p></section><section class="help-section"><h3>0.3 Symbole und Bedienung</h3><dl class="help-rows"><div><dt>✎</dt><dd>Bearbeiten</dd></div><div><dt>🗑</dt><dd>Löschen / Storno / Archivierung je Kontext</dd></div><div><dt>＋</dt><dd>Hinzufügen</dd></div><div><dt>⌕</dt><dd>Buchung suchen</dd></div><div><dt>↻</dt><dd>Aktualisieren</dd></div><div><dt>＋ / −</dt><dd>Gruppe öffnen / schließen</dd></div></dl></section></article><article class="help-page" id="help-page-1" role="tabpanel" aria-labelledby="help-tab-1" tabindex="0" hidden><div class="help-kicker">KAPITEL 01</div><h2>Stammdaten verwalten</h2><p>Stabile Grundlagen für Buchungen, Planung und historische Auswertungen.</p><section class="help-section"><h3>1.1 Kontoinhaber und Konten</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Inhaber</strong><small>Person zuordnen</small></div><div role="listitem"><span class="help-step">02</span><strong>Bank</strong><small>Konten gruppieren</small></div><div role="listitem"><span class="help-step">03</span><strong>Konto</strong><small>Typ, Datum, Startbestand</small></div></div><p>Favoriten erleichtern die Auswahl. Kontospezifische Toleranz und Automatikfreigabe im Bearbeitungsdialog pflegen. Inhaber mit Konten können nicht gelöscht werden.</p></section><section class="help-section"><h3>1.2 Konten löschen oder archivieren</h3><p>Papierkorb für unreferenzierte Konten ohne Eröffnungsbestand. Bei historischen Buchungen Konto ausgleichen und im Bearbeitungsdialog archivieren; weitere Referenzen können dies sperren. Archivierte Konten lassen sich reaktivieren.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Umbuchungen benötigen zwei unterschiedliche Konten; automatische Umbuchungen benötigen beide Freigaben.</p></aside></section><section class="help-section"><h3>1.3 Kategorien und Hierarchie</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Ausgaben</strong><dl class="help-rows"><div><dt>Oberkategorie</dt><dd>Versicherungen</dd></div><div><dt>Unterkategorie</dt><dd>Kfz-Versicherung</dd></div><div><dt>Unterkategorie</dt><dd>Hausrat</dd></div></dl></div><p>Ober- und Unterkategorien nach Buchungsart pflegen. Stift bearbeitet, Plus ergänzt, Papierkorb prüft Referenzen.</p><div class="help-decision"><strong>Bestehende Referenzen?</strong><div><span>Nein → Löschen</span><span>Ja → Archivieren</span></div></div><p>Archivierte Kategorien bleiben historisch erhalten und stehen für neue Zuordnungen nicht zur Verfügung. Bei archivierter Oberkategorie zuerst diese reaktivieren.</p></section></article><article class="help-page" id="help-page-2" role="tabpanel" aria-labelledby="help-tab-2" tabindex="0" hidden><div class="help-kicker">KAPITEL 02</div><h2>Finanzen vorausschauend planen</h2><p>Vorlagen, Monatsplan, tatsächliche Buchungen und Abweichungen im Zusammenhang.</p><section class="help-section"><h3>2.1 Planungskreislauf</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Monatsvorlage</strong><small>Wiederkehrende Positionen</small></div><div role="listitem"><span class="help-step">02</span><strong>Monatsplanung</strong><small>Individueller Entwurf</small></div><div role="listitem"><span class="help-step">03</span><strong>Freigabe</strong><small>Vorschläge erzeugen</small></div><div role="listitem"><span class="help-step">04</span><strong>Buchungen</strong><small>Ist erfassen und zuordnen</small></div><div role="listitem"><span class="help-step">05</span><strong>Plan-Ist</strong><small>Abweichungen auswerten</small></div></div></section><section class="help-section"><h3>2.2 Monatsvorlage und Monatsplanung</h3><p>Vorlage individuell oder aus Planentwurf erstellen. Gültige Kalendermonate auswählen. Neuen Monatsplan aus aktuellen Vorlagen erstellen, Positionen prüfen und ergänzen.</p><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Quartalsweise Zahlung</strong><div class="help-months"><span class="on">Jan</span><span class="">Feb</span><span class="">Mär</span><span class="on">Apr</span><span class="">Mai</span><span class="">Jun</span><span class="on">Jul</span><span class="">Aug</span><span class="">Sep</span><span class="on">Okt</span><span class="">Nov</span><span class="">Dez</span></div></div><p>Grün markiert die gewählten Monate. Bei Lastschrift Konto und Buchungstag, bei Umbuchung zusätzlich Zielkonto angeben. Automatik nur bei verlässlichen Beträgen und freigegebenen Konten verwenden.</p></section><section class="help-section"><h3>2.3 Plan-Ist-Vergleich</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Lebensmittel · Plan 400 € / Ist 320 €</strong><div class="help-meter"><span style="width:80%"></span></div><dl class="help-rows"><div><dt>Verbraucht</dt><dd>80 %</dd></div><div><dt>Verfügbar</dt><dd>80 €</dd></div></dl></div><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Mobilität · Plan 200 € / Ist 240 €</strong><div class="help-meter over"><span style="width:100%"></span></div><dl class="help-rows"><div><dt>Überschreitung</dt><dd>40 €</dd></div></dl></div><p>Planpositionen und Ist-Buchungen vergleichen; fehlende Zuordnungen im Buchungsdialog ergänzen. Einnahmen und Ausgaben getrennt bewerten.</p></section><section class="help-section"><h3>2.4 Monatsentwicklung</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Kategorieentwicklung</strong><svg class="help-chart" viewBox="0 0 320 150" role="img" aria-label="Beispiel: Ausgaben Wohnen konstant, Mobilität schwankend; April Plan"><g stroke="currentColor" opacity=".15"><path d="M38 20H306M38 55H306M38 90H306M38 125H306"/></g><g fill="currentColor" font-size="10"><text x="3" y="23">600 €</text><text x="3" y="93">200 €</text><text x="20" y="128">0</text><text x="45" y="144">Jan</text><text x="125" y="144">Feb</text><text x="205" y="144">Mär</text><text x="285" y="144">Apr</text></g><path d="M55 38L135 38L215 38" stroke="#38a6d1" stroke-width="3" fill="none"/><path d="M215 38L295 38" stroke="#38a6d1" stroke-width="3" stroke-dasharray="5 4"/><path d="M55 90L135 73L215 99" stroke="#e5a34b" stroke-width="3" fill="none"/><path d="M215 99L295 82" stroke="#e5a34b" stroke-width="3" stroke-dasharray="5 4"/></svg><div class="help-legend"><span style="color:#38a6d1">● Wohnen</span><span style="color:#e5a34b">● Mobilität</span></div></div><p>Separate Diagramme für Einnahmen und Ausgaben. Kategorie-Buttons im 3-Spalten-Raster filtern die Linien. Das 6×2-Raster lässt sich über drei Kalenderjahre verschieben; maximal zwölf Monate sind gleichzeitig auswählbar. Januar trägt die Jahreszahl. Durchgezogen und gefüllt: Abschlusswerte; gestrichelt und offen: Planwerte. Fehlende Monate bleiben Lücken. Umbuchungen sind ausgeschlossen.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Die aktuelle Kategoriehierarchie bestimmt die historische Gruppierung. Die beiden weiteren Kacheln heißen Monatsbilanz und Monatsvergleich. Alle drei Kacheln sind beim Aufruf und Aktualisieren geschlossen.</p></aside><article class="help-section"><h3>Verzinsung und Freistellungsplanung</h3><p>Öffne in den Kontenstammdaten die Verzinsung und erfasse Konditionen mit Gültigkeitsdatum. Änderungen wirken bei der Neuberechnung ab dem gewählten Datum. Abweichungen beim Kontenabgleich oder fehlende Konditionen werden als Datenlücken ausgewiesen.</p><p>Finanzplanung → Zinsentwicklung zeigt gebuchte Bruttoerträge, die Prognose mit freigegebenen Plänen und eine Hochrechnung mit optionaler Sparrate. Unter Planbezug verwalten kannst du eine schon geplante Zinseinnahme zuordnen. Freistellungsaufträge werden je Jahr, steuerlicher Zuordnung und Bank erfasst.</p><p>Monatsübersicht → Vorschläge aus Planung zeigt fällige Zinsen. Prüfe Betrag, Datum und optionale Steuerabzüge vor der Bestätigung. Tagesgutschriften behalten ihr Wertstellungsdatum. Im Abschluss findest du Zinsen in den Kontodetails.</p></article></section></article><article class="help-page" id="help-page-3" role="tabpanel" aria-labelledby="help-tab-3" tabindex="0" hidden><div class="help-kicker">KAPITEL 03</div><h2>Geldbewegungen erfassen</h2><p>Buchungen korrekt erfassen, zuordnen und nachvollziehen.</p><section class="help-section"><h3>3.1 Buchungen und Zuordnung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Art</strong><small>Einnahme, Ausgabe oder Umbuchung</small></div><div role="listitem"><span class="help-step">02</span><strong>Datum und Konto</strong><small>Buchungszeitpunkt und Geldquelle</small></div><div role="listitem"><span class="help-step">03</span><strong>Betrag und Text</strong><small>Positiver Betrag, Beschreibung</small></div><div role="listitem"><span class="help-step">04</span><strong>Kategorie / Plan</strong><small>Passende Zuordnung</small></div><div role="listitem"><span class="help-step">05</span><strong>Speichern</strong><small>Buchung kontrollieren</small></div></div><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Umbuchung 150 €</strong><div class="help-transfer"><span>Girokonto<br><b>−150 €</b></span><strong>→</strong><span>Sparkonto<br><b>+150 €</b></span></div><dl class="help-rows"><div><dt>Gesamtveränderung</dt><dd>0 €</dd></div></dl></div><p>Buchungen nach Kategorie oder Konto öffnen; Stift bearbeitet, Papierkorb startet Storno mit Bestätigung. Beide Seiten einer Umbuchung werden gemeinsam storniert.</p></section><section class="help-section"><h3>3.2 Vorschläge aus Planung</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Offen</strong><small>Freigegebene Planposition prüfen</small></div><div role="listitem"><span class="help-step">02</span><strong>Bestätigen</strong><small>Konto, Betrag und Kategorie prüfen</small></div><div role="listitem"><span class="help-step">03</span><strong>Gebucht / entfällt</strong><small>Status kontrollieren und bei Bedarf nacharbeiten</small></div></div><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Automatische Verbuchung ist keine Bankbestätigung.</p></aside></section><section class="help-section"><h3>3.3 Kontostände</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Monatlicher Kontosaldo</strong><dl class="help-rows"><div><dt>Monatsbeginn</dt><dd>1.000 €</dd></div><div><dt>Zuflüsse</dt><dd>+ 500 €</dd></div><div><dt>Abflüsse</dt><dd>− 200 €</dd></div><div><dt>Stichtag</dt><dd>1.300 €</dd></div></dl></div><p>Kontoinhaber und Bankgruppen öffnen. Konto antippen öffnet die gefilterte Buchungshistorie. Saldenbestätigung erfolgt im Abschluss.</p></section><section class="help-section"><h3>3.4 Buchungshistorie und Suche</h3><p>Monat, Inhaber und Konto filtern. Beide Filter wirken auf Chronik und Änderungen. Umbuchungen erscheinen bei Quell- und Zielkonto. Aktualisieren setzt die Filter zurück.</p><dl class="help-rows"><div><dt>Chronik</dt><dd>Aktive Buchungen nach Datum, neueste zuerst; Ersteller soweit erfasst</dd></div><div><dt>Änderungen</dt><dd>Vorher/Nachher, Grund, Bearbeiter und Zeitpunkt; maximal 500 Ereignisse</dd></div><div><dt>Suche</dt><dd>Bezeichnung oder Betrag suchen; Treffer zur Bearbeitung öffnen</dd></div></dl><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Gesperrte oder stornierte Buchungen sind nicht bearbeitbar. Storno entfernt aktive Saldenwirkung und löst Plan-Ist-Verknüpfungen.</p></aside></section></article><article class="help-page" id="help-page-4" role="tabpanel" aria-labelledby="help-tab-4" tabindex="0" hidden><div class="help-kicker">KAPITEL 04</div><h2>Monat prüfen und abschließen</h2><p>Ein geführter Abgleich zwischen Finanztracker und tatsächlichen Kontoständen.</p><section class="help-section"><h3>4.1 Abschlussworkflow</h3><div class="help-flow" role="list"><div role="listitem"><span class="help-step">01</span><strong>Kontenabgleich</strong><small>Berechneten und tatsächlichen Saldo vergleichen</small></div><div role="listitem"><span class="help-step">02</span><strong>Prüfbefunde</strong><small>Abweichungen und Lastschriften prüfen</small></div><div role="listitem"><span class="help-step">03</span><strong>Ergebnis</strong><small>Bilanz und Plan-Ist-Abweichung bewerten</small></div><div role="listitem"><span class="help-step">04</span><strong>Abschluss</strong><small>Voraussetzungen erfüllen und bestätigen</small></div></div></section><section class="help-section"><h3>4.2 Kontenabgleich</h3><div class="help-example"><div class="help-kicker">BEISPIEL · FIKTIVE DATEN</div><strong>Differenz erkennen</strong><dl class="help-rows"><div><dt>Berechneter Saldo</dt><dd>1.300 €</dd></div><div><dt>Kontoauszug</dt><dd>1.280 €</dd></div><div><dt>Differenz</dt><dd>−20 €</dd></div></dl></div><p>Tatsächlichen Monatsendsaldo eingeben. Differenzen anhand des Kontoauszugs prüfen. Buchungen prüfen / korrigieren öffnet die passende Buchungshistorie. Bestätigte Konten sind gesperrt.</p></section><section class="help-section"><h3>4.3 Prüfbefunde</h3><p>Gruppen nach Inhaber öffnen. Detaildialog erklärt den Befund. Je nach Befund stehen Stift und Papierkorb zur Verfügung. Erwartete Lastschriften und tatsächliche Buchungen vergleichen; Plan-Ist-Zuordnungen kontrollieren. Aktualisieren lädt den Prüfstand neu.</p></section><section class="help-section"><h3>4.4 Abschluss und Korrekturen</h3><p>Abschlussstatus, erfasste Konten und offene Fehler prüfen. Abschluss bestätigen ist nur bei erfüllten Voraussetzungen verfügbar. Abschlusskorrekturen zeigen protokollierte Änderungen und Differenzen vorher/nachher.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Keine Bankbestätigung durch Automatik ersetzen. Bei gesperrten Buchungen die vorgesehenen Abschluss- und Korrekturwege verwenden.</p></aside></section></article></div></section></div>`;
       if(typeof ResizeObserver!=='undefined'){this._headerObserver?.disconnect();this._headerObserver=new ResizeObserver(()=>this._syncHeader());this._headerObserver.observe(this.shadowRoot.querySelector('.bar'));}
       this.shadowRoot.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>this.selectTab(b.dataset.tab)));
       const help=this.shadowRoot.getElementById('help-overlay');
@@ -348,6 +524,7 @@
         this.ledgerSubview='changes';this.renderSubnav();
       });
       this.shadowRoot.addEventListener('ft-booking-search',()=>{if(this.active==='ledger')this._openBookingSearch();});
+      this.shadowRoot.addEventListener('ft-context-search',e=>{if(e.target===this.shadowRoot.querySelector('#'+this.active+' > *')||(this.active==='planning'&&this.planningSubview==='templates'&&e.target===this.shadowRoot.querySelector('#templates > *')))this._openContextSearch(e.target);});
       this.shadowRoot.addEventListener('ft-dialog-request',e=>{
         const owner=e.detail?.owner;
         for(const el of this.shadowRoot.querySelectorAll('#templates > *, #planning > *, #ledger > *, #closing > *')){
@@ -360,10 +537,10 @@
       const content=this.shadowRoot.getElementById('content');
       if(!content || content.dataset.mounted==='yes') return;
       content.dataset.mounted='yes';
-      const templates=document.createElement('finance-tracker-templates-panel-v431');
-      const planning=document.createElement('finance-tracker-planning-panel-v431');
-      const ledger=document.createElement('finance-tracker-panel-v431');
-      const closing=document.createElement('finance-tracker-closing-panel-v431');
+      const templates=document.createElement('finance-tracker-templates-panel-v440');
+      const planning=document.createElement('finance-tracker-planning-panel-v440');
+      const ledger=document.createElement('finance-tracker-panel-v440');
+      const closing=document.createElement('finance-tracker-closing-panel-v440');
       content.querySelector('#templates').appendChild(templates);
       content.querySelector('#planning').appendChild(planning);
       content.querySelector('#ledger').appendChild(ledger);
@@ -445,9 +622,9 @@
     }
     _nextMonth(m){const [y,n]=m.split('-').map(Number);return n===12?`${y+1}-01`:`${y}-${String(n+1).padStart(2,'0')}`;}
     _choices(){
-      return this.active==='planning'?[['planning','Monatsplanung'],['templates','Monatsvorlage'],['development','Monatsentwicklung'],['actual','Plan-Ist-Vergleich']]:
+      return this.active==='planning'?[['planning','Monatsplanung'],['templates','Monatsvorlage'],['development','Monatsentwicklung'],['actual','Plan-Ist-Vergleich'],['interest','Zinsentwicklung']]:
         this.active==='ledger'?[['overview','Buchungen nach Kategorie'],['proposals','Vorschläge aus Planung'],['changes','Buchungshistorie'],['balances','Kontostände']]:
-        this.active==='master'?[['accounts','Kontenverwaltung'],['owners','Kontoinhaber'],['categories','Kategorien'],['notifications','Benachrichtigungen']]:[];
+        this.active==='master'?[['accounts','Kontenverwaltung'],['owners','Kontoinhaber'],['categories','Kategorien'],['notifications','Benachrichtigungen'],['design','Design']]:[];
     }
     _installSubnavObservers(){
       this._subnavObservers??=new Map();
@@ -487,16 +664,16 @@
           help.onclick=()=>this.shadowRoot.getElementById('help-open').click();header.append(help);
         }
       }
-      if(key==='closing'){if(!root.getElementById('ft-closing-sticky')){const style=document.createElement('style');style.id='ft-closing-sticky';style.textContent='.header{position:sticky!important;top:var(--ft-sticky-top,0px)!important;transition:top .42s cubic-bezier(.4,0,.2,1)!important;z-index:1000!important;background:var(--primary-background-color,#111827)}';root.append(style);}return;}
+      if(key==='closing'){if(!root.getElementById('ft-closing-sticky')){const style=document.createElement('style');style.id='ft-closing-sticky';style.textContent='.header{position:sticky!important;top:var(--ft-sticky-top,0px)!important;transition:top .42s cubic-bezier(.4,0,.2,1)!important;z-index:1000!important;background:var(--ft-subheader,#253747)}'+window.FTHeaderStyles;root.append(style);}return;}
       // The child's render() replaces its shadow DOM. Restore the navigation
       // immediately after the month/header row without modifying child logic.
       if(!root.getElementById('ft-inline-nav-style')){
         const style=document.createElement('style');style.id='ft-inline-nav-style';
-        style.textContent=`.sticky-header-group,.finance-head,.ft-page-head,.head{position:sticky!important;top:var(--ft-sticky-top,0px)!important;transition:top .42s cubic-bezier(.4,0,.2,1)!important;z-index:1000!important;transform:none!important;background:var(--primary-background-color,#111827)}
+        style.textContent=`.sticky-header-group,.finance-head,.ft-page-head,.head{position:sticky!important;top:var(--ft-sticky-top,0px)!important;transition:top .42s cubic-bezier(.4,0,.2,1)!important;z-index:1000!important;transform:none!important;background:var(--ft-subheader,#253747)!important}
           .ft-inline-subnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0 16px;width:100%;min-width:0}
           .ft-inline-subnav button{min-width:0;min-height:39px;padding:8px 7px;border-radius:10px;border:1px solid var(--divider-color,#394657);background:var(--card-background-color,#1e293b);color:var(--primary-text-color,#e8edf3);font:inherit;font-size:12px;line-height:1.3;overflow-wrap:anywhere;cursor:pointer}
           .ft-inline-subnav button.active{background:var(--primary-color,#4c9aff);color:white;border-color:transparent}
-          .ft-inline-subnav button:focus-visible{outline:2px solid var(--primary-color,#4c9aff);outline-offset:2px}`;
+          .ft-inline-subnav button:focus-visible{outline:2px solid var(--primary-color,#4c9aff);outline-offset:2px}${window.FTButtonStyles}${window.FTBackgroundStyles}${window.FTHeaderStyles}`;
         root.appendChild(style);
       }
       let nav=main.querySelector('.ft-inline-subnav');
@@ -567,6 +744,57 @@
       }
       return score;
     }
+    _openContextSearch(panel){
+      const root=panel?.shadowRoot;if(!root)return;
+      this._closeSearch?.();
+      const scope=panel===this.shadowRoot.querySelector('#templates > *')?'templates':panel===this.shadowRoot.querySelector('#closing > *')?'closing':panel.section;
+      const choices={
+        templates:['Vorlagenpositionen','.tpl-item'],
+        planning:['Monatspositionen','.ft-plan-group-item:not(:has(.inline-editor-cell))'],
+        actual:['Plan-Ist-Positionen und offene Buchungen','.plan-actual-item,.ft-actual-unassigned'],
+        development:['Monatsentwicklung','section.panel:has([data-dev-card])'],
+        interest:['Zinsentwicklung','.ftir-account,.ftir-group:not(:has(.ftir-account))'],
+        closing:panel.view==='accounts'?['Kontenabgleich','.compact-account']:panel.view==='checks'?['Prüfbefunde und Planabweichungen','.finding-action-row,.ft-debit-finding,section.panel .account:has([data-position])']:['Abschlussstatus und Korrekturen','section.panel .owner,section.panel .account']
+      };
+      const [title,selector]=choices[scope]||['Aktuelle Ansicht','section.panel'];
+      const items=[...root.querySelectorAll(selector)].map((node,index)=>{
+        const copy=node.cloneNode(true);copy.querySelectorAll('svg,ha-icon,input,select,textarea,.tpl-month-status,details').forEach(n=>n.remove());copy.querySelectorAll('button').forEach(n=>{if(n.matches('.finding-main,[data-dev-card]'))n.replaceWith(document.createTextNode(n.textContent));else n.remove();});
+        const group=node.closest('.tpl-group,.owner')?.querySelector('[data-tpl-group],[data-owner],[data-finding-owner]')?.textContent||node.dataset.groupPosition||'';
+        const text=(group+' '+copy.textContent).replace(/\s+/g,' ').trim();
+        return {node,index,text};
+      }).filter(x=>x.text);
+      const overlay=document.createElement('div');overlay.id='ft-context-search';
+      overlay.innerHTML=`<style>
+      #ft-context-search{position:fixed;inset:0;z-index:300000;display:grid;place-items:center;padding:12px;background:#0009}
+      .ft-context-dialog{box-sizing:border-box;width:min(620px,100%);max-height:min(85dvh,780px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--divider-color,#394657);border-radius:14px;background:var(--card-background-color,#1e293b);color:var(--primary-text-color,#e8edf3);box-shadow:0 18px 50px #0006}
+      .ft-context-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px;border-bottom:1px solid var(--divider-color,#394657)}.ft-context-head h2{font-size:18px;margin:0}.ft-context-head small{display:block;margin-top:4px;line-height:1.35}
+      .ft-context-input{margin:14px 16px;padding:12px;border:1px solid var(--divider-color,#394657);border-radius:10px;background:var(--primary-background-color,#111827);color:inherit;font:inherit;min-width:0}
+      .ft-context-results{padding:0 16px 16px;overflow:auto;overscroll-behavior:contain}.ft-context-result{width:100%;display:block;text-align:left;margin:6px 0;padding:11px;border:1px solid var(--divider-color,#394657);border-radius:10px;background:transparent;color:inherit;font:inherit;overflow-wrap:anywhere;cursor:pointer}.ft-context-result:focus-visible{outline:2px solid var(--primary-color,#4c9aff)}
+      ${window.FTButtonStyles}</style><section class="ft-context-dialog" role="dialog" aria-modal="true" aria-labelledby="ft-context-title"><header class="ft-context-head"><div><h2 id="ft-context-title"></h2><small>Aktuelle Unteransicht · ausgewählte Filter · geladene Daten</small></div><button type="button" data-close aria-label="Suche schließen">✕</button></header><input class="ft-context-input" type="search" aria-label="Suchbegriff" placeholder="Bezeichnung, Konto oder Betrag suchen …"><div class="ft-context-results" role="list" aria-live="polite"></div></section>`;
+      overlay.querySelector('h2').textContent='Suche · '+title;
+      this.shadowRoot.append(overlay);
+      const input=overlay.querySelector('input'),results=overlay.querySelector('.ft-context-results');
+      const close=()=>{overlay.remove();document.removeEventListener('keydown',onKey,true);if(this._closeSearch===close)this._closeSearch=null;};this._closeSearch=close;
+      const onKey=e=>{if(e.key==='Escape'){e.preventDefault();close();}};document.addEventListener('keydown',onKey,true);
+      overlay.addEventListener('click',e=>{if(e.target===overlay||e.target.closest('[data-close]'))close();});
+      const normalize=v=>this._searchNormalize(String(v).replace(/(?<=\d)[.,\s](?=\d)/g,''));
+      const render=()=>{
+        const terms=normalize(input.value).split(' ').filter(Boolean);const found=items.filter(x=>terms.every(t=>normalize(x.text).includes(t))).slice(0,100);
+        results.replaceChildren();if(!found.length){const p=document.createElement('p');p.textContent='Keine passenden Einträge in dieser Unteransicht.';results.append(p);return;}
+        for(const item of found){const b=document.createElement('button');b.type='button';b.className='ft-context-result';b.textContent=item.text.length>220?item.text.slice(0,217)+'…':item.text;
+          b.addEventListener('click',()=>{
+            close();let node=item.node;
+            const planGroup=node.dataset.groupPosition;if(planGroup){const toggle=[...root.querySelectorAll('[data-plan-group]')].find(x=>x.dataset.planGroup===planGroup);if(toggle?.getAttribute('aria-expanded')==='false')toggle.click();}
+            const group=node.closest('.tpl-group,.owner');const toggle=group?.querySelector('[data-tpl-group],[data-owner],[data-finding-owner]');
+            if(toggle?.getAttribute('aria-expanded')==='false'){toggle.click();if(!node.isConnected)node=[...root.querySelectorAll(selector)][item.index]||null;}
+            if(!node)return;
+            let parent=node.parentElement;while(parent){if(parent.tagName==='DETAILS')parent.open=true;parent=parent.parentElement;}
+            if(node.tagName==='DETAILS')node.open=true;
+            node.scrollIntoView({behavior:'smooth',block:'center'});
+          });results.append(b);}
+      };
+      input.addEventListener('input',render);render();requestAnimationFrame(()=>input.focus());
+    }
     _openBookingSearch(){
       const ledger=this.shadowRoot.querySelector('#ledger > *');
 
@@ -586,6 +814,7 @@
         .ft-search-result span{min-width:0;overflow-wrap:anywhere}.ft-search-result small{display:block;opacity:.75;margin-top:4px;font-size:12px}.ft-search-result strong{white-space:nowrap;text-align:right}
         .ft-search-result:focus-visible{outline:2px solid var(--primary-color,#4c9aff)}
       button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;font-size:17px!important;line-height:1!important;border-radius:8px!important}button.ft-trash{color:#fca5a5!important;border:1px solid #b45353!important}
+${window.FTButtonStyles}
 </style><div class="ft-search-dialog" role="dialog" aria-modal="true" aria-labelledby="ft-search-title"><div class="ft-search-head"><div><h2 id="ft-search-title">Buchungssuche</h2><small>${ledger.label?.(month)||month} · Stichwort, ähnliche Begriffe und Betrag</small></div><button type="button" data-search-close aria-label="Suche schließen">✕</button></div><input class="ft-search-input" type="search" placeholder="Betrag, Beschreibung, Kategorie oder Konto suchen …" aria-label="Buchungen durchsuchen"/><div class="ft-search-results" role="list"></div></div>`;
       this.shadowRoot.append(overlay);
       const input=overlay.querySelector('input'),results=overlay.querySelector('.ft-search-results');
@@ -598,7 +827,7 @@
         const query=input.value.trim();
         const source=/^[+-]/.test(query.trim())?(ledger.data.account_transactions||records):records;
         const found=source.map(t=>({t,score:this._searchScore(t,query)})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score||String(b.t.booked).localeCompare(String(a.t.booked))).slice(0,100);
-        results.innerHTML=found.length?found.map(({t})=>`<button type="button" class="ft-search-result" data-search-id="${escape(t.id)}"><span><b>${escape(t.description)}</b><small>${escape(t.booked)} · ${escape(t.category_name||'Umbuchung')} · ${escape(t.account_name||t.from_name||'')}</small></span><strong>${escape(ledger.money?.(t.amount_cents)||'')}</strong></button>`).join(''):'<p>Keine passenden Buchungen im ausgewählten Monat.</p>';
+        results.innerHTML=found.length?found.map(({t})=>`<button type="button" class="ft-search-result" data-search-id="${escape(t.id)}"><span><b>${escape(t.description)}</b><small>${escape(window.FTDisplayDate(t.booked,true))} · ${escape(t.category_name||'Umbuchung')} · ${escape(t.account_name||t.from_name||'')}</small></span><strong>${escape(ledger.money?.(t.amount_cents)||'')}</strong></button>`).join(''):'<p>Keine passenden Buchungen im ausgewählten Monat.</p>';
       };
       input.addEventListener('input',render);
       results.addEventListener('click',e=>{

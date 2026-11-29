@@ -28,6 +28,7 @@ _ASSET_FILES: tuple[tuple[str, str], ...] = (
     ("planning.js", "planning_ui.js"),
     ("templates.js", "templates_ui.js"),
     ("closing.js", "closing_ui.js"),
+    ("interest.js", "interest_ui.js"),
 )
 
 
@@ -68,7 +69,6 @@ async def _frontend_revision(hass: HomeAssistant, panel_dir: Path) -> str:
         digest.update((panel_dir.parent / "manifest.json").read_bytes())
         for _route_name, file_name in _ASSET_FILES:
             digest.update((panel_dir / file_name).read_bytes())
-        digest.update((panel_dir / "planning_ui.js").read_bytes())
         return digest.hexdigest()[:12]
 
     return await hass.async_add_executor_job(calculate)

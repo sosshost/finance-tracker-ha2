@@ -44,6 +44,29 @@ def category_trends(db, year, periods, historical, timeline):
   result.append({'period':period,'source':source,'groups':[{'kind':k,'id':g,'name':n,'amount_cents':v} for (k,g,n),v in totals.items()]})
  return result
 
+def planning_rows(db, selected, tables):
+  """Resolve the same imported positions, overlays and templates for all readers."""
+  def exists(name): return name in tables
+  rows=[dict(r) for r in db.execute('''SELECT p.id AS position_id,p.name,p.kind,p.group_name,p.source_row,v.amount_cents,v.text_value,v.value_type,v.source_cell FROM ft3_monthly_values v JOIN ft3_positions p ON p.id=v.position_id WHERE v.period=? ORDER BY p.source_row''',(selected,))]
+  if exists('ft3_plan_months') and exists('ft3_plan_values'):
+   overlays={r['position_id']:r['amount_cents'] for r in db.execute('SELECT position_id,amount_cents FROM ft3_plan_values WHERE month=?',(selected,))}
+   by_id={r['position_id']:r for r in rows}
+   for p in db.execute('SELECT id,name,kind,group_name,source_row FROM ft3_positions ORDER BY source_row'):
+    if p['id'] in overlays:
+     row=by_id.get(p['id'])
+     if row is None:
+      row={'position_id':p['id'],'name':p['name'],'kind':p['kind'],'group_name':p['group_name'],'source_row':p['source_row'],'text_value':None,'value_type':'number','source_cell':'Planentwurf'}
+      rows.append(row)
+     row['amount_cents']=overlays[p['id']]
+   if exists('ft3_plan_exclusions'):
+    excluded={r['position_id'] for r in db.execute('SELECT position_id FROM ft3_plan_exclusions WHERE month=?',(selected,))}
+    rows=[r for r in rows if r['position_id'] not in excluded]
+   if exists('ft3_template_plan_items'):
+    for t in db.execute('''SELECT i.template_id,i.amount_cents,t.name,t.kind FROM ft3_template_plan_items i JOIN ft3_templates t ON t.id=i.template_id WHERE i.month=? ORDER BY t.name''',(selected,)):
+     rows.append({'position_id':'tpl:'+t['template_id'],'name':t['name'],'kind':t['kind'],'group_name':'Vorlagen','source_row':999999,'amount_cents':t['amount_cents'],'text_value':None,'value_type':'number','source_cell':'Planungsvorlage'})
+   rows.sort(key=lambda x:(x['source_row'],x['name']))
+  return rows
+
 def read_planning(db_path,month=None):
  path=Path(db_path)
  if not path.is_file():raise ValueError('Finanzdatenbank nicht vorhanden')
@@ -59,24 +82,7 @@ def read_planning(db_path,month=None):
    periods=sorted({p['period']:p for p in periods+drafts}.values(),key=lambda x:x['period'])
   selected=month or (periods[-1]['period'] if periods else __import__('datetime').date.today().strftime('%Y-%m'))
   if not __import__('re').fullmatch(r'\d{4}-(0[1-9]|1[0-2])',selected):raise ValueError('Ungültiger Monat')
-  rows=[dict(r) for r in db.execute('''SELECT p.id AS position_id,p.name,p.kind,p.group_name,p.source_row,v.amount_cents,v.text_value,v.value_type,v.source_cell FROM ft3_monthly_values v JOIN ft3_positions p ON p.id=v.position_id WHERE v.period=? ORDER BY p.source_row''',(selected,))]
-  if has_plan:
-   overlays={r['position_id']:r['amount_cents'] for r in db.execute('SELECT position_id,amount_cents FROM ft3_plan_values WHERE month=?',(selected,))}
-   by_id={r['position_id']:r for r in rows}
-   for p in db.execute('SELECT id,name,kind,group_name,source_row FROM ft3_positions ORDER BY source_row'):
-    if p['id'] in overlays:
-     row=by_id.get(p['id'])
-     if row is None:
-      row={'position_id':p['id'],'name':p['name'],'kind':p['kind'],'group_name':p['group_name'],'source_row':p['source_row'],'text_value':None,'value_type':'number','source_cell':'Planentwurf'}
-      rows.append(row)
-     row['amount_cents']=overlays[p['id']]
-   if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft3_plan_exclusions'").fetchone():
-    excluded={r['position_id'] for r in db.execute('SELECT position_id FROM ft3_plan_exclusions WHERE month=?',(selected,))}
-    rows=[r for r in rows if r['position_id'] not in excluded]
-   if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft3_template_plan_items'").fetchone():
-    for t in db.execute('''SELECT i.template_id,i.amount_cents,t.name,t.kind FROM ft3_template_plan_items i JOIN ft3_templates t ON t.id=i.template_id WHERE i.month=? ORDER BY t.name''',(selected,)):
-     rows.append({'position_id':'tpl:'+t['template_id'],'name':t['name'],'kind':t['kind'],'group_name':'Vorlagen','source_row':999999,'amount_cents':t['amount_cents'],'text_value':None,'value_type':'number','source_cell':'Planungsvorlage'})
-   rows.sort(key=lambda x:(x['source_row'],x['name']))
+  rows=planning_rows(db,selected,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")})
   balances=[dict(r) for r in db.execute('''SELECT p.name,p.source_row,b.balance_cents,b.source_cell FROM ft3_balance_snapshots b JOIN ft3_positions p ON p.id=b.position_id WHERE b.period=? ORDER BY p.source_row''',(selected,))]
   timeline=[]
   for r in db.execute('''SELECT v.period,p.kind,SUM(v.amount_cents) amount FROM ft3_monthly_values v JOIN ft3_positions p ON p.id=v.position_id WHERE p.kind IN ('income','expense') GROUP BY v.period,p.kind ORDER BY v.period'''):

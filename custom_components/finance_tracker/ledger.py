@@ -53,8 +53,9 @@ def validate_month(value):
 from .closing_balance import balance, differences
 
 class Ledger:
-    def __init__(self, hass, actor=None):
+    def __init__(self, hass, actor=None, *, read_only=False):
         self.actor = actor
+        self.read_only = read_only
         self.hass = hass
         self.path = Path(hass.config.path('finance/household_v2.db'))
 
@@ -162,7 +163,7 @@ class Ledger:
         db=self._db()
         try:
             with db:
-                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','confirm_closing'}
+                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','confirm_closing','interest_confirm'}
                 track=op in mutations
                 if track or op in ('delete_account','archive_account','reactivate_account'): db.execute('BEGIN IMMEDIATE')
                 before=differences(db) if track else {}
@@ -259,6 +260,13 @@ class Ledger:
                 transactions = [dict(r) for r in db.execute('''SELECT t.*,a.name AS account_name,c.name AS category_name FROM ft_transactions t JOIN ft_accounts a ON a.id=t.account_id LEFT JOIN ft_categories c ON c.id=t.category_id WHERE t.booked LIKE ? AND t.voided=0 ORDER BY t.booked DESC,t.created DESC''',(month+'%',))]
                 creators = {r['transaction_id']: dict(r) for r in db.execute(
                     'SELECT c.* FROM ft_transaction_creators c JOIN ft_transactions t ON t.id=c.transaction_id WHERE t.booked LIKE ?', (month+'%',))}
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_credits'").fetchone():
+                    details = {r['transaction_id']: dict(r) for r in db.execute(
+                        'SELECT i.* FROM ft_interest_credits i JOIN ft_transactions t ON t.id=i.transaction_id '
+                        'WHERE t.booked LIKE ? AND t.voided=0', (month+'%',))}
+                    for tx in transactions:
+                        if tx['id'] in details:
+                            tx['interest'] = details[tx['id']]
                 for tx in transactions:
                     creator = creators.get(tx['id'])
                     if creator:
@@ -580,6 +588,10 @@ class Ledger:
                     if payload.get('id')==ident or ident in payload.get('ids',[]):
                         events.append({'at':item['at'],'action':item['action'],'payload':payload})
                 transaction=dict(row)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_credits'").fetchone():
+                    credit = db.execute('SELECT * FROM ft_interest_credits WHERE transaction_id=?',(ident,)).fetchone()
+                    if credit:
+                        transaction['interest'] = dict(credit)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft4_plan_actual_links'").fetchone():
                     transaction['allocations']=[dict(r) for r in db.execute('SELECT * FROM ft4_plan_actual_links WHERE transaction_id=?',(ident,))]
                 return {'transaction':transaction,'events':events,'locked':False}
@@ -717,11 +729,15 @@ class Ledger:
                 references=[]
                 for table_row in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
                     table=table_row['name']
+                    if table.startswith('ft_interest_') and op=='archive_account':
+                        continue  # Retain interest history on archived accounts.
                     if table in {'ft_accounts','ft_account_meta','ft_account_owners','ft_audit','ft5_debit_account_settings'}:
                         continue
                     quoted='"'+table.replace('"','""')+'"'
                     columns=[c['name'] for c in db.execute(f'PRAGMA table_info({quoted})')]
                     for column in columns:
+                        if table in {'ft_interest_accounts','ft_interest_rates','ft_interest_plan'} and column=='account_id':
+                            continue  # Owned configuration is removed by the account FK.
                         if column not in reference_columns:
                             continue
                         qcol='"'+column.replace('"','""')+'"'
@@ -813,6 +829,12 @@ class Ledger:
                 if not reason or len(reason) > 240:
                     raise HomeAssistantError('Bitte einen Stornogrund (maximal 240 Zeichen) angeben')
                 original = self._transaction(db, ident)
+                if self.read_only and db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='ft_interest_credits'"
+                ).fetchone() and db.execute(
+                    "SELECT 1 FROM ft_interest_credits WHERE transaction_id=?", (ident,)
+                ).fetchone():
+                    raise HomeAssistantError('Schreibberechtigung für Zinsgutschriften erforderlich')
                 if original['kind'] == 'transfer':
                     rows = db.execute('SELECT * FROM ft_transactions WHERE transfer_id=? AND voided=0', (original['transfer_id'],)).fetchall()
                     if len(rows) != 2:
@@ -878,7 +900,23 @@ class Ledger:
                 description = str(data.get('description', '')).strip()
                 category_id = data.get('category_id') or None
                 reason = str(data.get('reason', '')).strip()
-                if kind not in ('income', 'expense') or amount <= 0 or not description or len(description) > 240:
+                credit = None
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='ft_interest_credits'").fetchone():
+                    credit = db.execute('SELECT * FROM ft_interest_credits WHERE transaction_id=?',(ident,)).fetchone()
+                if credit:
+                    if self.read_only:
+                        raise HomeAssistantError('Schreibberechtigung für Zinsgutschriften erforderlich')
+                    from .interest import TAX_FIELDS, _money, today_for
+                    if kind != 'income' or booked > today_for(self.hass).isoformat():
+                        raise HomeAssistantError('Zinsgutschriften benötigen eine Einnahme und ein tatsächliches Wertstellungsdatum')
+                    taxes = {k: _money(data.get(k, credit[k]), 'Steuerabzug') for k in TAX_FIELDS}
+                    if amount + sum(taxes.values()) <= 0:
+                        raise HomeAssistantError('Zinsgutschrift benötigt einen Bruttoertrag')
+                    if any(taxes[k] != credit[k] for k in TAX_FIELDS):
+                        db.execute('UPDATE ft_interest_credits SET capital_tax_cents=?,solidarity_cents=?,church_cents=? WHERE transaction_id=?',
+                                   (*taxes.values(),ident))
+                        self._audit(db,'interest_tax_edit',{'id':ident,'before':{k:credit[k] for k in TAX_FIELDS},'after':taxes})
+                if kind not in ('income', 'expense') or (amount <= 0 and not credit) or not description or len(description) > 240:
                     raise HomeAssistantError('Ungültige Buchungsdaten')
                 if not reason or len(reason) > 240:
                     raise HomeAssistantError('Bitte einen Änderungsgrund angeben')
@@ -914,12 +952,23 @@ class Ledger:
                     aid=str(data.get('account_id','')); self._account(db,aid)
                     if aid not in existing: raise HomeAssistantError('Bitte zunächst Monatsabschluss bestätigen')
                     drafts={aid:int(data['actual_cents'])};accounts=[a for a in accounts if a['id']==aid]
+                if op=='confirm_closing':
+                    from .month_validation import validate_month_report
+                    report=validate_month_report(self.hass,month,connection=db)
+                    owner=data.get('owner')
+                    if owner is not None:
+                        group=next((g for g in report['owners'] if g['owner']==owner),None)
+                        if not group or not group['ready']: raise HomeAssistantError('Kontoinhaber nicht abschlussbereit')
+                        accounts=[a for a in accounts if a['id'] in group['account_ids']]
+                    elif not report['ready']: raise HomeAssistantError('Monat nicht abschlussbereit')
+                    accounts=[a for a in accounts if a['id'] not in existing]
+                    if not accounts: return {'closed':True}
                 values={**existing,**drafts}
                 if not accounts or any(a['id'] not in values for a in accounts): raise HomeAssistantError('Kontenabgleich nicht vollständig')
                 for account in accounts:
                     aid=account['id'];actual=values[aid];calculated=balance(db,account,month+'-31',False)
-                    db.execute('INSERT INTO ft_closings(month,account_id,actual_cents,calculated_cents,closed,tolerance_cents,difference_cents) VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents,calculated_cents=excluded.calculated_cents,difference_cents=excluded.difference_cents',(month,aid,actual,calculated,now(),0,actual-calculated))
+                    db.execute('INSERT INTO ft_closings(month,account_id,actual_cents,calculated_cents,closed,tolerance_cents,difference_cents) VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents,calculated_cents=excluded.calculated_cents,difference_cents=excluded.difference_cents',(month,aid,actual,calculated,now(),next((a['tolerance_cents'] for a in report['accounts'] if a['account_id']==aid),0) if op=='confirm_closing' else 0,actual-calculated))
                     self._audit(db,op,{'month':month,'account_id':aid,'before':existing.get(aid),'actual_cents':actual,'calculated_cents':calculated})
-                if op=='confirm_closing': db.execute('DELETE FROM ft_closing_drafts WHERE month=?',(month,))
+                if op=='confirm_closing': db.executemany('DELETE FROM ft_closing_drafts WHERE month=? AND account_id=?',[(month,a['id']) for a in accounts])
                 return {'closed':True}
             raise HomeAssistantError('Unbekannte Aktion')

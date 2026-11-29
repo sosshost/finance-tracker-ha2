@@ -5,11 +5,13 @@ No database migrations or financial mutations are performed by this endpoint.
 from __future__ import annotations
 import sqlite3
 from collections import defaultdict
+from contextlib import nullcontext, closing as close_connection
 from datetime import date, timedelta
 from pathlib import Path
 from homeassistant.exceptions import HomeAssistantError
 from .ledger import validate_month
 from .closing_balance import balance as reference_balance
+from .plan_actual import active_links
 
 
 def _exists(db, table):
@@ -20,7 +22,7 @@ def _columns(db, table):
     return {r['name'] for r in db.execute('PRAGMA table_info('+table+')')} if _exists(db,table) else set()
 
 
-def validate_month_report(hass, month):
+def validate_month_report(hass, month, connection=None):
     month=validate_month(month)
     path=Path(hass.config.path('finance/household_v2.db'))
     if not path.is_file():
@@ -32,10 +34,11 @@ def validate_month_report(hass, month):
     def emit(code,severity,message,**detail):
         findings.append({'code':code,'severity':severity,'message':message,**detail})
     # SQLite URI mode=ro guarantees this command never creates or modifies a database.
-    with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=10) as db:
+    with (nullcontext(connection) if connection is not None else close_connection(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=10))) as db:
         db.row_factory=sqlite3.Row
-        db.execute('PRAGMA query_only=ON')
-        db.execute('BEGIN')
+        if connection is None:
+            db.execute('PRAGMA query_only=ON')
+            db.execute('BEGIN')
         required=('ft_accounts','ft_transactions','ft_closings')
         if any(not _exists(db,t) for t in required):
             raise HomeAssistantError('Finanzdatenbank unvollständig; Ledger initialisieren')
@@ -168,6 +171,7 @@ def validate_month_report(hass, month):
             link=link_lookup.get(f.get('link_id'))
             if link:
                 f['allocation_detail']={'month':link['month'],'amount_cents':link['amount_cents']}
+        debit_diagnostics=[]
         if _exists(db,'ft5_debit_positions'):
             for d in db.execute('SELECT * FROM ft5_debit_positions WHERE month=? AND enabled=1',(month,)):
                 pid=d['position_id']
@@ -176,15 +180,46 @@ def validate_month_report(hass, month):
                 else:
                     name_row=db.execute('SELECT name FROM ft3_positions WHERE id=?',(pid,)).fetchone()
                 name=name_row[0] if name_row else 'Unbekannte Planposition'
-                if d['automatic'] and _exists(db,'ft5_debit_failures'):
+                linked=active_links(db, month, pid) if _exists(db,'ft4_plan_actual_links') else []
+                debit_diagnostics.append({'position_id':pid,'name':name,'linked_count':len(linked),'linked_cents':sum(x['amount_cents'] for x in linked),'account_id':d['account_id']})
+                if d['automatic'] and not linked and _exists(db,'ft5_debit_failures'):
                     failure=db.execute('SELECT reason FROM ft5_debit_failures WHERE month=? AND position_id=?',(month,pid)).fetchone()
-                    if failure:emit('LS-02','warning','Automatische Lastschrift nicht verbucht: '+name,position_name=name,reason=failure[0])
+                    if failure:emit('LS-02','warning','Automatische Lastschrift nicht verbucht: '+name,position_name=name,account_id=d['account_id'],reason=failure[0])
                 if not d['day']:continue
                 due=date(first.year,first.month,min(d['day'],(end-timedelta(days=1)).day))
                 if date.today()<=due:continue
-                linked=db.execute('SELECT 1 FROM ft4_plan_actual_links l JOIN ft_transactions t ON t.id=l.transaction_id WHERE l.month=? AND l.position_id=? AND t.voided=0',(month,pid)).fetchone() if _exists(db,'ft4_plan_actual_links') else None
+                linked=active_links(db, month, pid) if _exists(db,'ft4_plan_actual_links') else []
                 run=db.execute('SELECT 1 FROM ft5_debit_runs WHERE month=? AND position_id=?',(month,pid)).fetchone() if _exists(db,'ft5_debit_runs') else None
-                if not linked and not run:emit('LS-01','warning','Lastschrift überfällig: '+name,position_name=name,expected_day=d['day'],account_detail=account_detail(d['account_id']))
+                if not linked and not run:emit('LS-01','warning','Lastschrift überfällig: '+name,position_name=name,account_id=d['account_id'],expected_day=d['day'],account_detail=account_detail(d['account_id']))
+        owner_reports=owner_summaries(account_results, transactions, findings, db)
         counts={s:sum(f['severity']==s for f in findings) for s in ('error','warning','not_checkable')}
         ready=counts['error']==0 and counts['not_checkable']==0
-        return {'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+        return {'validation_revision':'4.4.0','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+
+
+def owner_summaries(accounts, transactions, findings, db):
+    groups=defaultdict(list)
+    for a in accounts: groups[a['owner']].append(a)
+    tx_accounts={t['id']:t['account_id'] for t in transactions}
+    result=[]
+    for owner, rows in sorted(groups.items()):
+        ids={a['account_id'] for a in rows}
+        relevant=[]
+        for f in findings:
+            affected=set()
+            if f.get('account_id'): affected.add(f['account_id'])
+            if f.get('transaction_id'):
+                aid=tx_accounts.get(f['transaction_id'])
+                if aid is None:
+                    row=db.execute('SELECT account_id FROM ft_transactions WHERE id=?',(f['transaction_id'],)).fetchone()
+                    aid=row[0] if row else None
+                if aid: affected.add(aid)
+            if f.get('transfer_id'):
+                affected.update(r[0] for r in db.execute('SELECT account_id FROM ft_transactions WHERE transfer_id=?',(f['transfer_id'],)))
+            if not affected or affected & ids: relevant.append(f)
+        complete=all(a['confirmed_cents'] is not None for a in rows)
+        counts={k:sum(f['severity']==k for f in relevant) for k in ('error','warning','not_checkable')}
+        tx=[t for t in transactions if t['account_id'] in ids]
+        sums={k:sum(t['amount_cents'] for t in tx if t['kind']==k) for k in ('income','expense','transfer')}
+        result.append({'owner':owner,'account_ids':sorted(ids),'complete':complete,'closed':all(a['closed_at'] for a in rows),'ready':complete and not counts['error'] and not counts['not_checkable'],'counts':counts,'findings':relevant,'calculated_cents':sum(a['calculated_cents'] for a in rows),'confirmed_cents':sum(a['confirmed_cents'] for a in rows) if complete else None,'difference_cents':sum(a['difference_cents'] for a in rows) if complete else None,'outside_tolerance':sum(a['difference_cents'] is not None and abs(a['difference_cents'])>a['tolerance_cents'] for a in rows),**{k+'_cents':v for k,v in sums.items()}})
+    return result

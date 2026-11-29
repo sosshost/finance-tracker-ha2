@@ -13,6 +13,14 @@ SCHEMA="""CREATE TABLE IF NOT EXISTS ft4_plan_actual_links(
 CREATE INDEX IF NOT EXISTS ft4_link_transaction ON ft4_plan_actual_links(transaction_id);
 CREATE INDEX IF NOT EXISTS ft4_link_month ON ft4_plan_actual_links(month);"""
 
+def active_links(db, month, position_id):
+ """Canonical active allocation lookup; caller owns the database snapshot."""
+ return db.execute("""SELECT l.amount_cents,t.account_id,t.kind,t.amount_cents AS signed,
+                          l.transaction_id,t.booked,t.transfer_id
+                   FROM ft4_plan_actual_links l JOIN ft_transactions t ON t.id=l.transaction_id
+                   WHERE l.month=? AND l.position_id=? AND t.voided=0""",(month,position_id)).fetchall()
+
+
 def _open(hass):
  db=sqlite3.connect(hass.config.path('finance/household_v2.db'),timeout=10)
  db.row_factory=sqlite3.Row

@@ -93,57 +93,64 @@ def initialize(hass):
 
 
 def summary(hass, month):
-    # Existing mappings in the database are authoritative. This keeps historical
-    # assignments working after anonymization without embedding old source labels.
-    d = read_planning(hass.config.path("finance/household_v2.db"), month)
-    with sqlite3.connect(hass.config.path("finance/household_v2.db")) as db:
-        rows = db.execute(
-            """SELECT m.source_name,m.source_kind,c.name
-               FROM ft3_category_mapping m
-               JOIN ft_categories c ON c.id=m.category_id"""
-        ).fetchall()
-        lookup = {}
-        for source_name, source_kind, category_name in rows:
-            if " · " in category_name:
-                group, sub = category_name.split(" · ", 1)
-            else:
-                group, sub = "Weitere Kategorien", category_name
-            lookup[(source_name, source_kind)] = (group, sub)
-
-        out = {}
-        unmapped = []
-        for row in d["rows"]:
+    """Aggregate the same monthly category assignments used by the plan editor."""
+    path = Path(hass.config.path("finance/household_v2.db"))
+    data = read_planning(path, month)
+    selected = data["month"]
+    with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5) as db:
+        db.execute("PRAGMA query_only=ON")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        category_info = {}
+        for cid, name, kind in db.execute("SELECT id,name,kind FROM ft_categories"):
+            parts = name.split(" · ", 1)
+            group, sub = (parts[0], parts[1]) if len(parts) == 2 else ("Weitere Kategorien", name)
+            category_info[cid] = (kind, group, sub)
+        if {"ft3_category_hierarchy", "ft3_category_groups"} <= tables:
+            for cid, kind, group, sub in db.execute(
+                "SELECT h.category_id,g.kind,g.name,h.sub_name FROM ft3_category_hierarchy h "
+                "JOIN ft3_category_groups g ON g.id=h.group_id"
+            ):
+                if cid in category_info and category_info[cid][0] == kind:
+                    category_info[cid] = (kind, group, sub)
+        mapped = {}
+        if "ft3_category_mapping" in tables:
+            mapped = {(name, kind): cid for name, kind, cid in db.execute(
+                "SELECT source_name,source_kind,category_id FROM ft3_category_mapping"
+            )}
+        assigned = {}
+        if "ft3_plan_categories" in tables:
+            assigned = dict(db.execute(
+                "SELECT position_id,category_id FROM ft3_plan_categories WHERE month=?", (selected,)
+            ))
+        template_assigned = {}
+        if "ft3_template_plan_items" in tables:
+            template_assigned = dict(db.execute(
+                "SELECT template_id,category_id FROM ft3_template_plan_items WHERE month=?", (selected,)
+            ))
+        out, unmapped = {}, []
+        for row in data["rows"]:
             kind = row["kind"]
             if kind not in ("expense", "income"):
                 continue
-            label = lookup.get((row["name"], kind))
-            if not label:
-                unmapped.append(
-                    {
-                        "name": row["name"],
-                        "kind": kind,
-                        "source_cell": row.get("source_cell"),
-                    }
-                )
+            pid = str(row.get("position_id") or "")
+            if pid.startswith("tpl:"):
+                # A monthly snapshot is authoritative, even if the master template
+                # or a legacy name mapping later changes.
+                cid = template_assigned.get(pid[4:])
+            else:
+                cid = assigned.get(pid) or mapped.get((row["name"], kind))
+            label = category_info.get(cid)
+            if not label or label[0] != kind:
+                unmapped.append({"position_id": pid, "name": row["name"], "kind": kind,
+                                 "source_cell": row.get("source_cell")})
                 continue
-            key = (kind,) + label
-            value = out.setdefault(
-                key,
-                {
-                    "kind": kind,
-                    "group": label[0],
-                    "subcategory": label[1],
-                    "amount_cents": 0,
-                    "count": 0,
-                },
-            )
-            value["amount_cents"] += row.get("amount_cents") or 0
-            value["count"] += 1
-        return {
-            "month": d["month"],
-            "categories": sorted(
-                out.values(), key=lambda x: (x["kind"], x["group"], x["subcategory"])
-            ),
-            "unmapped": unmapped,
-            "note": "Nur zugeordnete Planungspositionen; keine echten Kontobuchungen addiert.",
-        }
+            _, group, sub = label
+            key = (kind, group, sub)
+            entry = out.setdefault(key, {"kind": kind, "group": group, "subcategory": sub,
+                                         "amount_cents": 0, "count": 0})
+            entry["amount_cents"] += row.get("amount_cents") or 0
+            entry["count"] += 1
+        return {"month": selected,
+                "categories": sorted(out.values(), key=lambda x: (x["kind"], x["group"], x["subcategory"])),
+                "unmapped": unmapped,
+                "note": "Nur zugeordnete Planungspositionen; keine echten Kontobuchungen addiert."}

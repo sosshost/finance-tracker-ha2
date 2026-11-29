@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import Any
 
+from homeassistant.auth.const import GROUP_ID_READ_ONLY
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -21,11 +22,13 @@ from .category_admin import action as category_admin_action
 from .category_catalog import initialize as initialize_categories
 from .category_catalog import summary as category_summary
 from .const import DOMAIN, LEDGER_KEY, RUNTIME_READY_KEY
+from .design_settings import DesignPreferences
 from .frontend import async_register_frontend, async_unregister_frontend
 from .notification_settings import action as notification_action
-from .direct_debit import action as debit_action, run as run_debits
+from .direct_debit import action as debit_action, run as run_debits, reconcile_current_month
 from homeassistant.helpers.event import async_track_time_change
 from .ledger import Ledger
+from .interest import action as interest_action, migrate as migrate_interest
 from .month_validation import validate_month_report
 from .plan_actual import action as plan_actual_action
 from .plan_templates import action as template_action
@@ -72,6 +75,10 @@ async def _run_worker(
 
 def _request_actor(connection):
     return {'id': connection.user.id, 'name': connection.user.name}
+
+
+def _read_only(user):
+    return not user.is_admin and any(group.id == GROUP_ID_READ_ONLY for group in user.groups)
 
 
 def _register_direct_debit(hass: HomeAssistant) -> None:
@@ -375,7 +382,7 @@ def _register_ledger(hass: HomeAssistant) -> None:
     )
     @websocket_api.async_response
     async def ledger_command(hass, connection, msg):
-        ledger = Ledger(hass, _request_actor(connection))
+        ledger = Ledger(hass, _request_actor(connection), read_only=_read_only(connection.user))
         names = {}
         if msg["op"] in ("overview", "audit_log"):
             names = {user.id: user.name for user in await hass.auth.async_get_users()}
@@ -393,6 +400,57 @@ def _register_ledger(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ledger_command)
 
 
+def _register_interest(hass: HomeAssistant) -> None:
+    reads = ("report", "settings", "mapping", "closing")
+    writes = ("save_settings", "save_mapping", "save_tax", "delete_tax", "confirm")
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): "finance_tracker/interest",
+            vol.Required("op"): vol.In(reads + writes),
+            vol.Optional("data", default={}): dict,
+        }
+    )
+    @websocket_api.async_response
+    async def command(hass, connection, msg):
+        # Finance Tracker shares one household ledger among authenticated users.
+        # Honor the HA read-only role for new mutations.
+        user = connection.user
+        if msg["op"] in writes and _read_only(user):
+            connection.send_error(msg["id"], "unauthorized", "Schreibberechtigung erforderlich")
+            return
+        await _run_worker(hass, connection, msg, "interest", "Zinsdaten konnten nicht verarbeitet werden",
+                          interest_action, hass, msg["op"], msg["data"], _request_actor(connection))
+
+    websocket_api.async_register_command(hass, command)
+
+
+def _register_design(hass: HomeAssistant) -> None:
+    """Persist each authenticated user's own design independently of finance data."""
+    preferences = DesignPreferences(hass)
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "finance_tracker/design",
+        vol.Required("op"): vol.In(["get", "save"]),
+        vol.Optional("data"): dict,
+    })
+    @websocket_api.async_response
+    async def command(hass, connection, msg):
+        try:
+            if msg["op"] == "save":
+                result = await preferences.save(connection.user.id, msg.get("data"))
+            else:
+                result = await preferences.get(connection.user.id)
+        except (ValueError, TypeError) as exc:
+            connection.send_error(msg["id"], "validation_error", str(exc))
+        except Exception:
+            _report_failure(connection, msg, "design", "Design konnte nicht gespeichert oder geladen werden")
+        else:
+            connection.send_result(msg["id"], result)
+
+    websocket_api.async_register_command(hass, command)
+
+
 def _register_runtime_interfaces(hass: HomeAssistant) -> None:
     """Install every websocket endpoint exactly once for this HA process."""
     _register_category_summary(hass)
@@ -406,6 +464,8 @@ def _register_runtime_interfaces(hass: HomeAssistant) -> None:
     _register_plan_actual(hass)
     _register_month_validation(hass)
     _register_ledger(hass)
+    _register_interest(hass)
+    _register_design(hass)
     register_planning_endpoint(hass)
 
 
@@ -418,10 +478,12 @@ async def _ensure_runtime(hass: HomeAssistant) -> None:
         runtime[LEDGER_KEY] = ledger
         await hass.async_add_executor_job(ledger.execute, "overview", {})
         await hass.async_add_executor_job(initialize_categories, hass)
+        await hass.async_add_executor_job(migrate_interest, hass)
         _register_runtime_interfaces(hass)
         runtime[RUNTIME_READY_KEY] = True
 
     if not runtime.get("debit_scheduler"):
+        await hass.async_add_executor_job(reconcile_current_month, hass)
         async def check_debits(_now):
             try:
                 await hass.async_add_executor_job(run_debits, hass)

@@ -1,21 +1,627 @@
-# Finance Tracker v4.3.1
+# Finance Tracker HA2.0 4.4.0
+
+Ausgangsstand: 4.4.0-dev.27; vorheriges öffentliches Release: 4.3.1.
 
 ## Added
-- Automatische Dashboard- und Ressourcenanlage beim ersten Administrator-Aufruf im Storage-Modus.
-- Aktion „Dashboard einrichten“ im Hilfe-Dialog.
-
-## Fixed
-- Versionsabgleich der Ressource, Wiederholungslogik und Fehlerdiagnostik.
+- Kontoverzinsung mit datierten Konditionen, konfigurierbaren Berechnungs- und Gutschriftintervallen und Zielkonten.
+- Zinsentwicklung mit gebuchten Erträgen, Prognosen auf Basis freigegebener Monatspläne und unabhängiger Jahreshochrechnung; Freistellungsplanung nach Inhaber und Bank.
+- Zinsgutschriften als manuell prüf- und bestätigbare Buchungsvorschläge einschließlich Steuern und Wertstellung. Keine automatische Verbuchung von Zinsen.
+- Persönliche Designeinstellungen mit Schriftart und Farbpalette für Hintergrund, Kachelebenen, Schaltflächen und Gruppen.
+- Ansichtsbezogene Suche in Finanzplanung und Abschluss; vereinheitlichte Monatsnavigation.
 
 ## Changed
-- Historische separate Entwicklungs-Changelogs entfernt.
+- Einheitliche Kacheln, Dialoge, Schaltflächen und mobile Darstellung; verbesserte Kontraste, Datumsangaben und Klappanzeigen.
+- Übersichtlichere Plan-Ist-Positionen, Buchungszuordnung und Abschluss-Simulation.
 
-## Migration / Compatibility
-- Keine Datenbankmigration; bestehende Dashboards werden nicht überschrieben. HA-Neustart und Frontend-Neuladen erforderlich.
+## Fixed
+- Kategorienauswertung berücksichtigt die Kategorien des Monatsplans und der Vorlagensnapshots; ungeklärte Positionen können im Plan aufgerufen werden.
+- Korrekturen an mobiler Darstellung, Positionsgruppen und Listen.
+
+## Migration
+- Beim ersten Start werden zusätzliche SQLite-Tabellen und Indizes für Zinsmodelle, Konditionshistorie, Planbezüge, Zinsgutschriften und Freistellungsplanung automatisch angelegt. Bestehende Konten starten ohne aktivierte Verzinsung. Vor dem Update ein Backup der Finanzdaten erstellen.
+- Für persönliche Designwerte wird bei Bedarf eine neue Einstellungsdatei angelegt. Bestehende Buchungen und Plan-Ist-Zuordnungen werden durch die Migration nicht umgeschrieben.
+
+## Compatibility
+- Nach dem Update Home Assistant neu starten und das Frontend bzw. die Companion-App neu laden.
+- Die manuelle Zinsbestätigung verwendet Wertstellungsdatum und Steuerabzüge gemäß den vom Benutzer geprüften Angaben.
 
 ## Known limitations
-- Installation des Entwicklungsstands auf der Haupt-HA bestätigt; automatische Neuanlage auf unabhängiger HA noch nicht live bestätigt.
-- Administrator-Aufruf erforderlich; YAML-Modus und teilweise angelegte Dashboards benötigen ggf. manuellen Fallback.
+- Individuelle Bankrundung, abweichende Bankarbeitstage und zukünftige Steuerabzüge müssen bei der Bestätigung berücksichtigt werden. Freistellungsplanung und Prognosen ersetzen keine Bank- oder Steuerabrechnung.
+- 4.4.0-dev.27 war auf der Hauptinstallation installiert. Die finale Release-Version und die jüngste mobile Korrektur wurden nicht unabhängig in Hoch- und Querformat live bestätigt; eine vollständige Regression auf einer zweiten HA-Installation steht aus.
+
+## 4.4.0-dev.27 – Mobile Breite der Monatspositionen korrigiert
+
+Ausgangsversion: 4.4.0-dev.26.
+
+### Fixed
+- In der mobilen Finanzplanung füllten Positionszeilen nur eine Tabellenspalte; dadurch wurden Bezeichnungen und Kontodaten auf wenige Zeichen pro Zeile umgebrochen.
+- Auf mobilen Breiten erhalten die Tabelle, der Tabellenkörper, Gruppenköpfe, Positionszeilen und der eingeblendete Editor eine konsistente volle Breite. Die Positionszeile behält ihre zweispaltige Anordnung; die Desktop-Tabelle bleibt unverändert.
+- Bestehende Gruppensteuerung, Filter, Absprung und Planbearbeitung bleiben erhalten.
+
+### Dateien
+- `panel/planning_ui.js`: mobile Tabellenstruktur und Versionskennung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbank- oder Schnittstellenänderung; keine Migration. Integration ersetzen, Home Assistant neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Die konkrete Darstellung und Bedienung im laufenden Home Assistant, im Hoch- und Querformat und im Entwurfseditor sind noch nicht live bestätigt. Ein unabhängiger Browsertest war in der Entwicklungsumgebung nicht verfügbar.
+
+## 4.4.0-dev.26 – Monatspositionen und Klappmechanismen harmonisiert
+
+Ausgangsversion: 4.4.0-dev.25 (HA zum Entwicklungszeitpunkt: 4.4.0-dev.24; dev.25 ist enthalten).
+
+### Changed
+- Finanzplanung / Monatspositionen: Auf schmalen Displays stehen Name und Kategorie mit Herkunft übersichtlich links, der beschriftete Planbetrag rechts. Bearbeitungsaktionen bleiben der Position zugeordnet; lange Texte können umbrechen. Die Tabellenansicht auf breiten Displays bleibt erhalten.
+- Auf-/Zuklappanzeigen bei Gruppen und Details verwenden in Planung, Monatsvorlage, Monatsübersicht, Stammdaten, Abschluss und Zinsansichten einheitlich Pfeile nach unten bzw. oben. Die Darstellung folgt dem tatsächlichen Aufklappzustand.
+- Die Benutzerführung, der Header, die bestehenden Zuordnungen und die Schaltflächen zum Hinzufügen oder Entfernen bleiben erhalten. Die Pfeilkorrektur aus dev.25 ist enthalten.
+
+### Dateien
+- `panel/unified.js`: übergreifende Gestaltung der Auf-/Zuklappanzeigen und Versionskennung.
+- `panel/planning_ui.js`: mobile Monatspositionsdarstellung und Kennzeichnung von Klappsymbolen.
+- `panel/templates_ui.js`, `panel/entrypoint.js`, `panel/closing_ui.js`: Klappsymbole und Versionskennungen.
+- `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbank- oder Schnittstellenänderung; keine Migration. Vollständige Integration austauschen, HA neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Mobile Darstellung und die übergreifenden Klappanzeigen müssen auf der laufenden HA in Hoch- und Querformat noch live geprüft werden.
+
+## 4.4.0-dev.25 – Pfeile der Positionskacheln harmonisiert
+
+Ausgangsversion: 4.4.0-dev.24.
+
+### Fixed
+- Der Pfeil für auf- und zugeklappte Positionskacheln in der Monatsübersicht verwendet in beiden Zuständen dieselbe schlanke Form. Die Richtung ändert sich durch Drehen; die bestehenden Auf- und Zuklappaktionen bleiben unverändert.
+
+### Dateien
+- `panel/entrypoint.js`: SVG-Pfeil und Versionskennung.
+- `panel/unified.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbank- oder Schnittstellenänderung, keine Migration. Integration ersetzen, Home Assistant neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Anzeige und Bedienung der Pfeile sind auf der laufenden HA für diese Version noch nicht live bestätigt.
+
+## 4.4.0-dev.24 – Positionskacheln in der Monatsübersicht
+
+Ausgangsversion: 4.4.0-dev.23.
+
+### Changed
+- Kachelköpfe zeigen Ist und Plan beschriftet und rechtsbündig, die Anzahl der Zuordnungen in sprachlich passender Ein- und Mehrzahl sowie einen kompakten Fortschrittsstatus. Bei erfülltem Plan erscheint „Plan erfüllt“, bei fehlendem Planwert ein entsprechender Hinweis.
+- Gleichmäßige Innenabstände und klar platzierter Aufklappindikator; der Fortschrittsbalken ist näher am Kopf. Bei sehr schmalen Displays werden die Angaben platzsparend angeordnet.
+- Buchungszeilen innerhalb geöffneter Positionen richten Datum, Betrag und Aktionen aus; lange Namen können umbrechen. Die Bezeichnung „Zuordnung“ bleibt bestehen, da eine Zuordnung nicht zwangsläufig einer eigenständigen Buchung entspricht.
+- Header und seine Scrollsteuerung sind unverändert. Statusberechnungen, Balkenfarben, Plan-Ist-Zuordnungen und Aktionen bleiben bestehen.
+
+### Dateien
+- `panel/entrypoint.js`: Darstellung der Positionsköpfe und Buchungszeilen, Bezeichnungen und Versionskennung.
+- `panel/unified.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderung von Datenbank, Daten oder Schnittstellen; keine Migration. Integration ersetzen, Home Assistant neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Darstellung, Kontraste und Bedienung in Hoch- und Querformat sind auf der laufenden HA für diese Version noch nicht live bestätigt.
+
+## 4.4.0-dev.23 – Titel in den Kachelrahmen der Simulation
+
+Ausgangsversion: 4.4.0-dev.22.
+
+### Changed
+- Im Simulationsdialog des Abschlusses sind die Titel „Vermögensentwicklung“, „Monatsbilanz“ und „Plan-Ist-Vergleich“ als Legenden in den unterbrochenen Rahmen integriert.
+- Kachelfarben, Zahlen, Berechnung, Balken und aufklappbare Bereiche bleiben erhalten. Die Titel können bei schmalen Displays umbrechen.
+
+### Dateien
+- `panel/closing_ui.js`: Rahmenlegenden und responsive Gestaltung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderungen an Datenbank, Berechnungen oder Schnittstellen und keine Migration. Home Assistant nach Austausch neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Mobile Darstellung in Hoch- und Querformat und der Simulationsdialog sind auf der laufenden HA für diese Version noch nicht live bestätigt.
+
+## 4.4.0-dev.22 – Kategorienauswertung und Absprung korrigiert
+
+Ausgangsversion: 4.4.0-dev.21.
+
+### Fixed
+- Die Kategorienauswertung berücksichtigt die für den ausgewählten Monat gespeicherte Kategorienzuordnung von individuellen Positionen und Vorlagensnapshots. Für historische, nicht vorlagenbasierte Positionen bleibt die ältere Namenszuordnung als Rückfall erhalten.
+- Die Auswertung verwendet die aktuelle Kategorienhierarchie. Fehlende, ungültige oder zur Positionsart unpassende Kategorien erscheinen als ungeklärt. Die Auswertung ändert keine Zuordnungen und schreibt keine Datenbankwerte.
+- Die Liste ungeklärter Positionen enthält die eindeutige Planpositions-ID für einen Absprung. Klick öffnet die Position im Entwurf zur Bearbeitung; bei freigegebenen Plänen führt er zur Position und erläutert die bestehende Freigabesperre. Es erfolgt keine automatische Rücknahme der Freigabe.
+
+### Dateien
+- `category_catalog.py`: Auflösung und Aggregation der aktuellen Kategorien, Positions-ID in ungeklärten Einträgen.
+- `panel/planning_ui.js`: Absprung, Freigabehinweis und Gruppendarstellung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankmigration oder Änderung gespeicherter Zuordnungen, Buchungen oder Pläne. Die ergänzte `position_id` im bestehenden WebSocket-Ergebnis ist rückwärtskompatibel. Wegen Backendänderung Home Assistant neu starten und anschließend Frontend/App neu laden.
+- Summen der Kategorienauswertung können sich ändern, da bisher ausgelassene Positionen nun korrekt einbezogen werden. Sonstige Plan- und Buchungssummen werden nicht verändert.
+
+### Known limitations
+- Darstellung, Absprung und Zahlen in der laufenden HA-Installation sind noch nicht live bestätigt. Ein Offline-Abgleich anhand eines rekonstruierten November-Datensatzes zeigte 1 ungeklärte statt zuvor 26 Positionen; Veränderungen der Live-Daten können dieses Ergebnis ändern.
+
+## 4.4.0-dev.21 – Nicht zugeordnete Planpositionen übersichtlich darstellen
+
+Ausgangsversion: 4.4.0-dev.20.
+
+### Changed
+- In Finanzplanung / Monatsplanung wird der bisherige Fließtext der Kategorienauswertung als aufklappbarer Gruppenkopf mit Positionsanzahl dargestellt.
+- Die Einträge erscheinen einzeln, alphabetisch sortiert und nach Ausgaben und Einnahmen getrennt; lange Bezeichnungen dürfen umbrechen. Ein Hinweis erläutert, dass die Positionen in der Kategorienauswertung derzeit fehlen.
+- Die Gruppe ist zunächst geschlossen und wird bei Aktualisierung oder Monatswechsel wieder geschlossen. Die Gestaltung verwendet die gewählten Kachel- und Gruppenkopffarben.
+- Es erfolgt keine Änderung an Kategorienzuordnungen, Auswertung, Planpositionen oder Buchungen; keine Zuordnungsaktion hinzugefügt.
+
+### Dateien
+- `panel/planning_ui.js`: Gruppengestaltung, Interaktion und Versionskennung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung, keine Migration, keine Änderung an Schnittstellen. Home Assistant nach Austausch neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Darstellung und Bedienung im laufenden Home Assistant einschließlich Hoch- und Querformat sind noch nicht live bestätigt.
+- Die Liste beruht weiterhin auf der separaten Zuordnung der Kategorienauswertung. Ein Eintrag bedeutet nicht zwingend, dass die Planposition insgesamt keine Kategorie besitzt.
+
+## 4.4.0-dev.20 – Aktualisieren-Symbol korrigiert
+
+Ausgangsversion: 4.4.0-dev.19.
+
+### Fixed
+- Das Aktualisieren-Symbol der Monatsleisten zeigt zwei klar erkennbare Kreispfeile. Das bisherige Symbol wirkte durch seine Pfeilgeometrie wie der Buchstabe G. Die bestehende Aktualisierungsfunktion und Buttonabmessungen bleiben unverändert.
+
+### Dateien
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`: SVG-Pfade und Versionskennungen.
+- `panel/unified.js`, `const.py`, `manifest.json`, `month_validation.py`: Versions- und Cachekennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderung an Datenbank, Schnittstellen oder gespeicherten Daten; keine Migration nötig. Home Assistant nach Austausch neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Darstellung und Bedienung sind für diese Version in der laufenden HA-Installation noch nicht live bestätigt.
+
+## 4.4.0-dev.19 – Bilanzkachel und Monatssteuerung
+
+Ausgangsversion: 4.4.0-dev.18.
+
+### Changed
+- Die beiden bisherigen Bilanzwerte des Abschluss-Headers stehen in einer eigenen, nach Design-Einstellungen eingefärbten Kachel unterhalb des Headers und vor dem Inhalt der jeweiligen Abschlussansicht. Berechnung, Beschriftung und Zustände bleiben unverändert.
+- Monatswechsel und Aktualisieren verwenden in Finanzplanung, Monatsvorlage, Monatsübersicht und Abschluss einheitliche, größere SVG-Symbole. Die vorhandenen Aktionen, Beschriftungen, Bedienflächen und Suchfunktionen bleiben erhalten.
+- Im Abschluss ist der Bestätigungsbutton beziehungsweise Abschlussstatus weiterhin erreichbar; die Monatsleiste erhält eine eigene Zeile.
+
+### Dateien
+- `panel/closing_ui.js`: Bilanzkachel, Headeranordnung, Symbole und Versionskennung.
+- `panel/unified.js`: gemeinsame Symbolgröße, Abschluss-Leiste und Versionskennung.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`: Symbole und Versionskennungen.
+- `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbank- oder Schnittstellenänderung, keine Migration. Bestehende Buchungen, Konten, Abschlussdaten und Designs bleiben erhalten. Nach Austausch der Integration Home Assistant neu starten und Frontend oder App neu laden.
+
+### Known limitations
+- Darstellung in Hoch- und Querformat, Bedienung und Farbkontrast mit den persönlichen Einstellungen sind im laufenden Home Assistant noch nicht live bestätigt.
+
+## 4.4.0-dev.18 – Monatssteuerung und ansichtsbezogene Suche
+
+Ausgangsversion: 4.4.0-dev.17.
+
+### Added
+- Suche in Finanzplanung, Monatsvorlage und Abschluss. Sie durchsucht die in der jeweiligen Unteransicht geladenen Einträge einschließlich geschlossener Gruppen und berücksichtigt den aktiven Filter. Treffer führen zur jeweiligen Position; Gruppen werden bei Bedarf geöffnet. Die bestehende Buchungssuche der Monatsübersicht bleibt erhalten.
+- Im Abschluss blättern Schaltflächen zum vorherigen und nächsten Monat. Nicht gespeicherte Kontostände werden vor dem Wechsel gemeldet; bei Abbruch bleiben sie erhalten.
+
+### Changed
+- Einheitliche Anordnung und Abmessungen für Zurück, Monatsauswahl, Vor, Aktualisieren und Suche in den monatlichen Hauptansichten, auch bei schmalen Displays.
+- Die Zinsentwicklung behält ihre unabhängige Jahresauswahl und erhält einen eigenen Suchbutton.
+
+### Dateien
+- `panel/unified.js`: gemeinsame Headerformatierung und Suchdialog, Versionskennung.
+- `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`: Suchzugänge, Abschluss-Monatswechsel, Versionskennungen.
+- `panel/entrypoint.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration; bestehende Daten, Schnittstellen und Designwerte bleiben erhalten. Integration austauschen, Home Assistant neu starten und Frontend/App neu laden.
+
+### Known limitations
+- Suche umfasst die aktuell geladenen Daten und den aktiven Filter der jeweiligen Unteransicht. Die Zinsentwicklung bleibt jahresbezogen.
+- Mobile Darstellung, Dialoge und Bedienung im laufenden Home Assistant sind noch nicht live bestätigt.
+
+## 4.4.0-dev.17 – Plastische Auswahlmarkierung
+
+Ausgangsversion: 4.4.0-dev.16.
+
+### Changed
+- Die aktive Haupt-, Unter- und Hilfsansicht wird als plastische Fläche mit Lichtkante und Schatten hervorgehoben. Die blaue Unterstreichung entfällt.
+- Die Fläche nutzt die benutzerdefinierte Buttonfarbe und die dafür berechnete Schriftfarbe; nicht ausgewählte Ansichten bleiben zurückhaltend.
+
+### Dateien
+- `panel/unified.js`: Auswahlgestaltung und Versionskennungen.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration; Designwerte bleiben erhalten. Nach Austausch Home Assistant neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung im laufenden Home Assistant, mit verschiedenen Farbschemata und in Hoch- und Querformat sind noch nicht live bestätigt.
+
+## 4.4.0-dev.16 – Kontoaktionen harmonisiert
+
+Ausgangsversion: 4.4.0-dev.15.
+
+### Changed
+- Konto bearbeiten: „Verzinsung“ und „Archivieren“ stehen in einer ersten Zeile; „Abbrechen“ und „Kontodaten speichern“ in einer zweiten. Gleiche Abmessungen und Abstände; bei sehr schmalen Anzeigen untereinander.
+- Archivieren ist ausgeschrieben; der bestehende Bestätigungsdialog und die Prüfungen bleiben erhalten. Verzinsung und Archivierung lösen kein Speichern des Kontenformulars aus.
+
+### Dateien
+- `panel/entrypoint.js`: Schaltflächen und Layout, Versionskennung.
+- `panel/unified.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration; bestehende Daten und Designwerte bleiben erhalten. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung auf der laufenden HA in Hoch- und Querformat sind noch nicht live bestätigt.
+
+## 4.4.0-dev.15 – Offene Buchungszuordnungen
+
+Ausgangsversion: 4.4.0-dev.14.
+
+### Changed
+- Finanzplanung / Plan-Ist-Vergleich: Offene Buchungszuordnungen als klare Zeilen mit Beschreibung und Datum links sowie offenem Betrag und Zuordnen rechts.
+- Lange Beschreibungen brechen um; vorhandene Zuordnung, Daten und Reihenfolge bleiben unverändert.
+
+### Dateien
+- `panel/planning_ui.js`: Zeilenanordnung und Versionskennung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Finanzdaten- oder Datenbankänderung; Design bleibt erhalten. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Anzeige und Bedienung auf der laufenden HA im Hoch- und Querformat stehen noch zur Live-Prüfung aus.
+
+## 4.4.0-dev.14 – Positionstitel im Plan-Ist-Abgleich
+
+Ausgangsversion: 4.4.0-dev.13.
+
+### Changed
+- Finanzplanung / Plan-Ist-Vergleich: Die Positionsbezeichnung sitzt als Titel im unterbrochenen Rahmen. Lange Namen können umbrechen.
+- Status, Kategorie, Plan-Ist-Werte, Fortschrittsbalken, Buchungen und zugehörige Aktionen bleiben erhalten.
+
+### Dateien
+- `panel/planning_ui.js`: Positionstitel, Darstellung und Versionskennung.
+- `panel/unified.js`, `panel/entrypoint.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderungen an Finanzdaten, gespeicherten Designs oder Datenbankschema. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung auf der laufenden HA im Hoch- und Querformat stehen noch zur Live-Prüfung aus.
+
+## 4.4.0-dev.13 – Positionstitel im Rahmen
+
+Ausgangsversion: 4.4.0-dev.12.
+
+### Changed
+- Monatsübersicht / Buchungen nach Kategorie: Positionsbezeichnung sitzt als Titel im unterbrochenen Kachelrahmen. Lange Bezeichnungen dürfen umbrechen.
+- Titel und Kopfzeile klappen dieselbe Position auf bzw. zu; Beträge, Fortschrittsbalken und Buchungsaktionen bleiben erhalten.
+
+### Dateien
+- `panel/entrypoint.js`: Positionsdarstellung und Versionskennung.
+- `panel/unified.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration; gespeicherte Designwerte bleiben erhalten. Nach Austausch Home Assistant neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung auf der laufenden HA im Hoch- und Querformat stehen noch zur Live-Prüfung aus.
+
+## 4.4.0-dev.12 – Subheader harmonisiert
+
+Ausgangsversion: 4.4.0-dev.11.
+
+### Changed
+- Einheitliche Typografie, Hilfesymbol, Abstände sowie Dimensionen von Monats- und Aktionsschaltflächen in Stammdaten, Monatsübersicht, Finanzplanung, Monatsvorlage und Abschluss.
+- Ansichtsauswahl durchgängig im zweispaltigen Raster. Der Abschluss behält seine zusätzlichen Werte und Abschlussfunktion.
+- Kompakte Größen für schmale Displays; bestehende Navigation, Scroll- und Dialoglogik bleibt erhalten.
+
+### Dateien
+- `panel/unified.js`: gemeinsamer Subheaderstil und dynamische Einbindung.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`: gemeinsame Stilregeln und Versionskennungen.
+- `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbank- oder Designmigration. Home Assistant neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung im laufenden Home Assistant sowie Hoch- und Querformat sind noch nicht live bestätigt.
+
+## 4.4.0-dev.11 – Kontengruppen harmonisiert
+
+Ausgangsversion: 4.4.0-dev.10.
+
+### Changed
+- Kontenverwaltung: farbiger Gruppenkopf füllt die Kachelbreite, mit gleichmäßigem Texteinzug und einheitlicher Plus-/Minus-Schaltfläche. Der Leerraum um den Kopf entfällt.
+- Aufgeklappt bleiben die Konten innerhalb der vorhandenen Kachel; Abstände und Tastaturfokus sind berücksichtigt. Bestehende Gruppen- und Kontofunktionen bleiben unverändert.
+
+### Dateien
+- `panel/entrypoint.js`: Layout der Kontoinhabergruppen und Versionskennung.
+- `panel/unified.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration. Gespeicherte Designwerte bleiben erhalten. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung im laufenden Home Assistant, im Hoch- und Querformat, noch nicht live bestätigt.
+
+## 4.4.0-dev.10 – Flächen und Schriftkontraste
+
+Ausgangsversion: 4.4.0-dev.9.
+
+### Fixed
+- Einfache Listen-, Buchungs- und Zinszeilen übernehmen wieder den Hintergrund der übergeordneten Fläche; die zusätzliche Färbung und Trennlinie hinter Planungs-Gruppenköpfen entfällt.
+- Die dritte Kachelfarbe bleibt für eigenständige verschachtelte Kacheln verfügbar.
+- Schriftfarben und ausgewählte semantische Farben werden passend zum jeweiligen Flächenhintergrund berechnet. Sichtbare Statusfarben bleiben nach Möglichkeit erhalten und werden für bessere Lesbarkeit angepasst.
+
+### Dateien
+- `panel/unified.js`: Flächenzuordnung, adaptive Kontrastfarben und Versionskennungen.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderungen an Finanzdaten, Datenbank oder gespeicherten Designwerten. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Live-Prüfung in Home Assistant und bei unterschiedlichen Themes, Farbpaletten, Hoch- und Querformat steht aus.
+
+## 4.4.0-dev.9 – Subheader harmonisiert
+
+Ausgangsversion: 4.4.0-dev.8.
+
+### Changed
+- Subheader und Ansichtsauswahl als kompakte, einheitlich eingerahmte Fläche mit der gewählten Subheaderfarbe; Abstand unter der Ansichtsauswahl reduziert.
+- Abschluss: Bilanz und Planabweichung nebeneinander, Monatswahl und Aktualisieren auf einer eigenen, rechtsbündigen Zeile. Bei schmalem Display wird der Abschlussbutton separat angeordnet.
+- Bestehende Navigation, Sticky-Verhalten und Designzuordnungen bleiben erhalten. Später eingefügte Sticky-Regeln verwenden ebenfalls die gewählte Subheaderfarbe.
+
+### Dateien
+- `panel/unified.js`: einheitliche Rahmengestaltung und Sticky-Farbkorrektur.
+- `panel/closing_ui.js`: Anordnung der Abschlusswerte und Bedienelemente.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderung an Finanzdaten oder gespeicherten Designs. Nach Austausch Home Assistant neu starten und Frontend neu laden.
+
+### Known limitations
+- Visuelle Prüfung in Home Assistant, insbesondere Hoch- und Querformat, steht aus.
+
+## 4.4.0-dev.8 – Farbmatrix
+
+Ausgangsversion: 4.4.0-dev.7.
+
+### Changed
+- Design: sechs individuell wählbare Palettenfarben, zusätzlich per Hex-Code editierbar; Zuordnung je Element über Optionsfelder in einer Matrix.
+- Wird eine Palettenfarbe geändert, ändern sich alle zugeordneten Elemente. Vorschau berücksichtigt Entwürfe vor dem Speichern.
+- Benutzerbezogene Palette und Zuordnungen werden dauerhaft gespeichert. Bisherige Einstellungen bleiben unverändert; bei mehr als sechs unterschiedlichen Altfarben behalten nicht zugeordnete Elemente ihre individuelle Farbe, bis eine Auswahl erfolgt.
+
+### Dateien
+- `design_settings.py`: Validierung, Kompatibilität und Speicherung von Palette und Zuordnungen.
+- `panel/entrypoint.js`, `panel/unified.js`: Matrix, Vorschau und Designmodell.
+- `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Finanzdatenbankänderung; ältere Designwerte werden beim Lesen verlustfrei ergänzt und erst beim Speichern aktualisiert. Neustart und Frontend-Neuladen erforderlich.
+
+### Known limitations
+- Live-Prüfung auf HA einschließlich Hoch- und Querformat steht aus.
+
+## 4.4.0-dev.7 – Erweiterte Design-Einstellungen
+
+Ausgangsversion: 4.4.0-dev.6.
+
+### Added
+- Individuelle Farben für drei Kachelebenen, Buttons, Subheader/Ansichtsauswahl und Gruppenköpfe sowie Verlauf; Vorschau zeigt die Ebenen.
+- 20 wählbare Schriftfamilien inklusive allgemeiner Systemfamilien. Verfügbarkeit hängt vom Gerät ab; Ersatzschrift möglich.
+
+### Changed
+- Bestehende persönliche Einstellungen bleiben erhalten. Neu eingeführte Farbebenen übernehmen beim ersten Laden die bisherige Kachelfarbe; gespeichert werden sie beim nächsten Speichern.
+- Schriftfarbe wird für jede Fläche abhängig von ihrer Farbe gewählt.
+
+### Dateien
+- `design_settings.py`: Validierung und lesende Übernahme früherer Designwerte.
+- `panel/unified.js`, `panel/entrypoint.js`: Farbzuordnung, Vorschau und Auswahl.
+- `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Finanzdatenbank unverändert. Bestehende Benutzerdesigns werden beim Lesen ergänzt, ohne sie zu überschreiben. Nach Austausch HA neu starten und Frontend neu laden.
+
+### Known limitations
+- Live-Prüfung in Home Assistant und in individuellen Themes auf verschiedenen Geräten steht aus.
+
+## 4.4.0-dev.6 – Startfehler nach Design-Erweiterung korrigiert
+
+Ausgangsversion: 4.4.0-dev.5 (installierter Stand anhand der Komponentenkennung und des HA-Protokolls geprüft).
+
+### Fixed
+- Initialisierung der Designfarben erfolgt nach der Erzeugung des Custom Elements. Dies behebt den im HA-Protokoll gemeldeten Browserfehler `NotSupportedError` und die dadurch nicht ladende Oberfläche.
+- Gespeicherte benutzerbezogene Designwerte werden weiterhin beim Laden berücksichtigt.
+
+### Geänderte Dateien
+- `panel/unified.js`: Initialisierungszeitpunkt und Komponenten-/Cachekennungen.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `manifest.json`, `const.py`, `month_validation.py`: Komponenten- und Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration; zuvor gespeicherte persönliche Designwerte bleiben bestehen. Home Assistant neu starten und Frontend neu laden.
+
+### Known limitations
+- Prüfung in der laufenden Home-Assistant-Installation und im realen Browser steht noch aus.
+
+## 4.4.0-dev.5 – Persönliches Design
+
+Ausgangsversion: 4.4.0-dev.4.
+
+### Added
+- Stammdaten → Design: Schriftart, Kachelfarbe und zwei Farben für den Hintergrundverlauf mit Vorschau, Standardwerten und Speichern.
+- Persönliche Speicherung je authentifiziertem Home-Assistant-Benutzer, geräteübergreifend; WebSocket validiert erlaubte Schriftarten und Farbwerte.
+
+### Changed
+- Deutlich sichtbarer, dunklerer Standardverlauf mit geringerer Differenz zu den Kacheln; Farben und Schrift in den Finance-Tracker-Bereichen zentral angewendet.
+- Schrift- und Kontrastfarben werden aus der Kachelfarbe abgeleitet.
+- Neue Versions- und Cachekennungen.
+
+### Dateien
+- `design_settings.py`, `__init__.py`: benutzerbezogene Speicherung und WebSocket.
+- `panel/unified.js`, `panel/entrypoint.js`: Designverwaltung, Vorschau und Ansichten.
+- `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`, `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Änderung der Finanzdatenbank. Die persönlichen Design-Einstellungen werden separat in Home Assistant gespeichert. Neustart und Frontend-Neuladen erforderlich.
+
+### Known limitations
+- Live-Test auf der Installation, in Hoch- und Querformat und mit verschiedenen Farben und Geräten steht aus. Nicht installierte Schriftarten werden vom Browser durch Ersatzschriften dargestellt.
+
+## 4.4.0-dev.4 – Heller Hintergrundverlauf
+
+Ausgangsversion: 4.4.0-dev.3 (vollständiges Archiv; installierte Komponentenkennung geprüft).
+
+### Changed
+- Der Hintergrund hinter den Kacheln ist in allen Finance-Tracker-Ansichten mit einem einheitlichen hellen Blau-Grau-Verlauf gestaltet.
+- Bestehende Kachel-, Dialog-, Navigations- und Kopffarben bleiben erhalten; freistehende Überschriften und Fehlermeldungen im Abschluss sind auf dem hellen Hintergrund lesbar.
+- Manifest, Komponentenkennungen und Cache-Versionen auf dev.4 abgestimmt.
+
+### Geänderte Dateien gegenüber dev.3
+- `panel/unified.js`: zentraler Hintergrundstil und Versionskennungen.
+- `panel/entrypoint.js`, `panel/planning_ui.js`, `panel/templates_ui.js`, `panel/closing_ui.js`: Anwendung des Hintergrundstils und Komponentenkennungen.
+- `manifest.json`, `const.py`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Versionsdokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderungen oder Migration. Integration austauschen, Home Assistant neu starten, Frontend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung auf der tatsächlichen Installation, im Hoch- und Querformat sowie in individuellen Themes sind noch live zu prüfen.
+
+## 4.4.0-dev.3 – Oberfläche und Datumsanzeigen harmonisiert
+
+Ausgangsversion: 4.4.0-dev.2 (bereitgestelltes vollständiges Archiv).
+
+### Changed
+- Aktionen mit dezenterem dreidimensionalem Effekt; Gruppenüberschriften und Navigation bleiben flach. Aktive Ansicht mit schmalem Akzent, andere Ansichten besser lesbar.
+- Buchungszeilen im Plan-Ist-Bereich: Titel und Betrag sowie Datum und Aktionen einheitlich ausgerichtet, kompakter Aktionsbereich mit mobilem Umbruch.
+- Einheitliche Vektorsymbole für Bearbeiten und Stornieren/Löschen in den betroffenen Ansichten.
+- Sichtbare Buchungsdaten in der Monatsansicht, Planung und Suche im Format TT.MM.; Zins- und Historienansichten mit Jahresbezug behalten TT.MM.JJJJ. Eingaben, API und gespeicherte Daten bleiben im ISO-Format.
+- Manifest, Komponentenkennungen und Cache-Versionen auf dev.3 aktualisiert.
+
+### Geänderte Dateien gegenüber dev.2
+- `panel/unified.js`: gemeinsamer Stil, Datumsformatierung, Suche, Version.
+- `panel/entrypoint.js`: Buchungszeilen, Datum und Symbole; `panel/planning_ui.js`: Datum und Symbole; `panel/templates_ui.js` und `panel/interest_ui.js`: Symbole.
+- `panel/closing_ui.js`: Anzeige des Verlaufszeitpunkts und Komponentenkennung; `const.py`, `manifest.json`, `month_validation.py`: Versionskennungen.
+- `CHANGELOG.md`, `RELEASE_NOTES.md`, `DASHBOARD_SETUP.md`: Dokumentation.
+
+### Migration / Compatibility
+- Keine Datenbankänderung und keine Migration. Nach Austausch der Integration Home Assistant neu starten und das Frontend neu laden.
+
+### Known limitations
+- Live-Prüfung auf der Home-Assistant-Installation einschließlich Hoch- und Querformat steht noch aus.
+
+## 4.4.0-dev.2 – Schaltflächen harmonisiert
+
+Ausgangsbasis: 4.4.0-dev.1 (bereitgestelltes vollständiges Archiv).
+
+### Changed
+- Aktions- und Dialogschaltflächen erhalten einen einheitlichen räumlichen Licht- und Schatteneffekt sowie einen gedrückten Zustand. Bestehende Farben, Abmessungen und Funktionen bleiben erhalten.
+- Haupt- und Unteransichten sowie Hilfekapitel sind als flachere Auswahlflächen mit markierter aktiver Ansicht gestaltet.
+- Version, Komponentenkennungen und Cache-Schlüssel auf dev.2 abgestimmt.
+
+### Migration / Compatibility
+- Keine Datenbankänderung oder Migration. Home Assistant nach Austausch der Integration neu starten; Frontend anschließend neu laden.
+
+### Known limitations
+- Darstellung und Bedienung auf der tatsächlichen Home-Assistant-Installation sind noch live zu prüfen.
+
+## 4.4.0-dev.1
+
+Ausgangsstand ist das bestätigte Archiv `finance_tracker_4_3_1-dev.12.zip`.
+
+- **Added** — Kontoverzinsung mit datierten Konditionen, Berechnungs- und Gutschriftintervallen, Zielkonto, Einnahmenkategorie und optionaler Sparrate.
+- **Added** — Serverseitiges Zinsmodell für Ist, freigegebene Monatsplanung und unabhängige Hochrechnung. Die Finanzplanung zeigt den erwarteten Ertrag und berücksichtigt ihn als Prognosewert. Bereits geplante Zinseinnahmen lassen sich eindeutig als Planbezug hinterlegen.
+- **Added** — Zinsentwicklung mit Jahres- und Inhaberfilter, Brutto-/Nettowerten und kumuliertem Jahresverlauf. Freistellungsplanung je Jahr, steuerlicher Zuordnung und Bank mit optionaler Erfassung weiterer Kapitalerträge.
+- **Added** — Prüfung und manuelle Bestätigung von Einzel- und Tagesgutschriften einschließlich Wertstellungsdaten, Steuern und Zuordnung bereits gebuchter Gutschriften. Änderungen und Stornos laufen über den Buchungseditor und Ledger. Der Kontenabgleich zeigt Zinsen rein informativ.
+- **Changed** — Die integrierte Hilfe erklärt Einrichtung und Bedienung. Dashboard- und Sidebar-Module verwenden dieselbe Frontend-Version.
+- **Migration** — Beim HA-Start legt SQLite additive Tabellen für Konfiguration, Konditionen, Planbezüge, Gutschriften und Freistellungsplanung an. Wiederholte Migrationen sind idempotent. Bestehende Ledger- und Planzeilen bleiben bei der Migration erhalten. Alle Bestandskonten starten ohne aktivierte Verzinsung.
+- **Compatibility** — Update über den vollständigen Integrationsordner. Danach HA neu starten und die Oberfläche neu laden.
+- **Known limitations** — Zinsmodelle sind auf Guthabenzinsen ausgelegt. Wertstellungen folgen den erfassten Buchungsdaten und kalendarischen Gutschriftsterminen. Individuelle Bank-Rundung, abweichende Bankarbeitstage und künftige Steuerabzüge sind bei der Bestätigung zu berücksichtigen. Die Freistellungsplanung verwendet die aktuellen Inhaber- und Bankstammdaten. Planbezüge für bereits separat budgetierte Zinsen werden ausdrücklich je Monat hinterlegt.
+
+## 4.3.1-dev.12
+
+- Fixed: Prüfungslisten mit festem Raster, einzeiligem Titel, rechtsbündigem Betrag, konstantem Status und gleich großen MDI-Aktionen.
+- Fixed: Buchungsdatum im Format TT.MM.JJJJ. Vollständiger Titel bleibt im Detaildialog verfügbar.
+- Migration: keine; Backend und Aktionslogik unverändert.
+- Prüfung: JavaScript-Syntax und Archivstruktur; Live-HA-Test ausstehend.
+
+## 4.3.1-dev.11
+
+- Changed: fixed 54px account rows, consistent controls, compact summary grid, saved-balance progress and full names in expanded details.
+- Changed: shared spacing for findings and simulation.
+- Migration: none; closing logic and interfaces unchanged.
+
+## 4.3.1-dev.10
+
+- Changed: compact reconciliation, grouped findings, consistent simulation layout.
+- Fixed: provisional header balance with incomplete reconciliation.
+- Migration: none.
+- Known limitations: browser and live regression testing pending.
+
+## 4.3.1-dev.9
+
+- Compact account reconciliation, per-owner sequential saving and persistent expanded groups.
+- Structured read-only simulation; planned and actual net transfers included, incomplete account assignments disclosed.
+- No schema migration. Live UI and save flow require validation.
+
+## 4.3.1-dev.8
+
+- Fixed: Namenskonflikt zwischen contextlib.closing und lokalem Abschlussdatensatz in der Monatsvalidierung. Keine Schemaänderung.
+
+## 4.3.1-dev.7
+
+- Added: owner-scoped closing and read-only simulation using existing account closing records.
+- Fixed: closing navigation separator and spacing.
+- Compatibility: no schema migration; unassigned plan positions excluded from owner plan totals; existing closing correction behavior retained.
+
+## 4.3.1-dev.6
+
+- Gemeinsame aktive Plan-Ist-Abfrage für Lastschriftlauf und Monatsprüfung.
+- Bereinigung beim Start vor Scheduler abwarten; Diagnose mit Laufzeitrevision und Zuordnungsanzahl.
+- Keine Schemaänderung; keine Buchungsmigration. Live-Widerspruch noch zu verifizieren.
+
+## 4.3.1-dev.5 (Entwicklungsstand)
+
+- Fixed: Bereits zugeordnete Lastschriften vor Kontovalidierung überspringen; Doppelbuchungsschutz unverändert.
+- Migration: Beim Start und täglichen Lauf vollständig gedeckte Fehler des aktuellen Monats bereinigen; fehlende Vorlagen-Plan-Konten nur bei eindeutiger Übereinstimmung mit Lastschrift und Buchungen ergänzen. Keine Buchungsänderungen oder Schemaänderungen.
+- Known limitations: Teilzuordnungen und widersprüchliche Konten werden nicht automatisch repariert. Live-Test ausstehend.
 
 ## 4.3.1-dev.4 (Entwicklungsstand)
 
