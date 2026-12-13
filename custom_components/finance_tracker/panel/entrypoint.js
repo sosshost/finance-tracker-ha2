@@ -1,6 +1,6 @@
 /* Finance Tracker 2.3 - self-contained Home Assistant panel */
 (() => {
-  const tag = 'finance-tracker-panel-v440';
+  const tag = 'finance-tracker-panel-v441';
   if (customElements.get(tag)) return;
   class FinancePanel extends HTMLElement {
     constructor() { super(); this.attachShadow({mode:'open'});this.shadowRoot.addEventListener('click',event=>{
@@ -150,8 +150,8 @@
     notificationMarkup(){
       const settings=this.notificationSettings;
       const admin=this._hass?.user?.is_admin===true;
-      const rows=[['posted','Automatische Verbuchungen','Erfolgreich gespeicherte automatische Lastschriften'],['blocked','Verbuchungsfehler','Neue oder geänderte Fehler bei automatischen Lastschriften']];
-      return `<section class="panel"><div class="eyebrow">Stammdaten</div><h2>Benachrichtigungen</h2><p class="muted">Globale Ereignisfreigabe. Empfänger und Push-Zustellung werden außerhalb des Finance Trackers verwaltet.</p>${this.notificationError?`<p role="alert">${this.esc(this.notificationError)}</p><button id="notification-retry">Erneut laden</button>`:!settings?'Daten werden geladen …':rows.map(([key,title,desc])=>`<label class="check-label" style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--divider-color)"><span style="flex:1;min-width:0"><strong>${title}</strong><br><small class="muted">${desc}</small></span><input type="checkbox" data-notification-event="${key}" aria-label="${title}" style="width:16px;height:16px;min-height:16px;flex:0 0 16px" ${settings[key]?'checked':''} ${!admin||this._notificationBusy?'disabled':''}/></label>`).join('')}${!admin?'<p class="muted">Änderungen sind Administratoren vorbehalten.</p>':''}</section><section class="panel"><h2>Weitere Ereignisse</h2><p class="muted">Budget, Kontostände, offene Planbuchungen, Monatsabschluss, Finanzstatus und manuelle Buchungen folgen in späteren Entwicklungsstufen.</p></section>`;
+      const rows=[['posted','Automatische Verbuchungen','Erfolgreich gespeicherte automatische Lastschriften'],['blocked','Verbuchungsfehler','Neue oder geänderte Fehler bei automatischen Lastschriften'],['liquidity','Girokonto-Vorschau · 100 €','Warnung bei erwartetem Unterschreiten von 100 € bis in drei Tagen. Prüfung stündlich 08:10–20:10 Uhr und beim HA-Start in diesem Zeitraum; höchstens einmal täglich je Konto, zusätzlich bei erwartetem Minusstand.']];
+      return `<section class="panel"><div class="eyebrow">Stammdaten</div><h2>Benachrichtigungen</h2><p class="muted">Globale Ereignisfreigabe. Empfänger und Push-Zustellung werden außerhalb des Finance Trackers verwaltet.</p>${this.notificationError?`<p role="alert">${this.esc(this.notificationError)}</p><button id="notification-retry">Erneut laden</button>`:!settings?'Daten werden geladen …':rows.map(([key,title,desc])=>`<label class="check-label" style="display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--divider-color)"><span style="flex:1;min-width:0"><strong>${title}</strong><br><small class="muted">${desc}</small></span><input type="checkbox" data-notification-event="${key}" aria-label="${title}" style="width:16px;height:16px;min-height:16px;flex:0 0 16px" ${settings[key]?'checked':''} ${!admin||this._notificationBusy?'disabled':''}/></label>`).join('')}${!admin?'<p class="muted">Änderungen sind Administratoren vorbehalten.</p>':''}</section><section class="panel"><h2>Weitere Ereignisse</h2><p class="muted">Budget, offene Planbuchungen, Monatsabschluss, Finanzstatus und manuelle Buchungen folgen in späteren Entwicklungsstufen. Die Girokonto-Warnung nutzt den im Finance Tracker erfassten Stand, freigegebene Planreste mit Termin sowie bereits erfasste zukünftige Buchungen. Undatierte Planreste werden als Einschränkung ausgewiesen. Persönliche und gemeinsame Konten werden über den eingerichteten Push-Adapter gezielt zugeordnet.</p></section>`;
     }
     async loadMonthValidation(){
       if(!this._hass)return;
@@ -202,7 +202,12 @@
     }
     changeEditButton(id){
       const tx=this.changeEditableTransaction(id);
-      return tx?`<span class="change-actions"><button type="button" class="booking-pencil ft-pencil change-pencil" data-change-edit="${this.esc(tx.id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-.8L19.2 8a2.1 2.1 0 0 0-3-3L5 16.2 4 20ZM14.5 6.7l2.8 2.8"/></svg></button><button type="button" class="ft-trash booking-pencil change-pencil change-void" data-change-void="${this.esc(tx.id)}" title="Buchung stornieren" aria-label="Buchung stornieren"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg></button></span>`:'';
+      if(!tx)return '';
+      const key=this.esc(tx.id);
+      return window.FTChronicle.actions([
+        {kind:'edit',attrs:`data-change-edit="${key}"`,label:'Buchung bearbeiten'},
+        {kind:'void',attrs:`data-change-void="${key}"`,label:'Buchung stornieren'}
+      ]);
     }
     historyMatches(ids){
       const account=String(this.historyAccount||''),owner=this.historyOwner||'';
@@ -214,7 +219,7 @@
       if(this.historyAccount&&!this.historyOwner&&accounts.some(a=>String(a.id)===this.historyAccount))this.historyOwner=this.owner({id:this.historyAccount});
       const owners=[...new Set(accounts.map(a=>this.owner(a)))];
       const picker=(id,heading,options,current)=>`<label>${heading}<select id="${id}"><option value="">Keine Auswahl</option>${options.map(([key,label])=>`<option value="${this.esc(key)}" ${key===current?'selected':''}>${this.esc(label)}</option>`).join('')}</select></label>`;
-      return `<section class="panel"><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">${picker('history-owner','Kontoinhaber',owners.map(o=>[o,o]),this.historyOwner)}${picker('history-account','Konto',accounts.filter(a=>!this.historyOwner||this.owner(a)===this.historyOwner).map(a=>[String(a.id),[this.bank(a),this.accountLabel(a)].filter(Boolean).join(' · ')]),this.historyAccount)}</div></section>`;
+      return `<section class="panel"><div class="history-filters">${picker('history-owner','Kontoinhaber',owners.map(o=>[o,o]),this.historyOwner)}${picker('history-account','Konto',accounts.filter(a=>!this.historyOwner||this.owner(a)===this.historyOwner).map(a=>[String(a.id),[this.bank(a),this.accountLabel(a)].filter(Boolean).join(' · ')]),this.historyAccount)}</div></section>`;
     }
     renderBalances(data){
       const accounts=this.rankAccounts((data.accounts||[]).filter(a=>a.opening_date<=(data.balance_cutoff||this.month+'-31')));
@@ -237,12 +242,16 @@
           const transfer=t.kind==='transfer', paired=transfer&&t.from_id&&t.to_id;
           const account=paired?`${t.from_name} → ${t.to_name}`:t.account_name||'Ohne Konto';
           const category=transfer?(paired?'Umbuchung':'Umbuchung · Einzelbuchung'):t.category_name||'Ohne Kategorie';
-          const color=transfer?'chronicle-transfer':Number(t.amount_cents)<0?'negative':'positive';
-          return `<article class="change-card chronicle-card ft-change-tile"><div class="change-head"><div class="change-subject">${this.esc(t.description||'Buchung')}</div>${this.changeEditButton(t.id)}</div><div class="ft-change-grid"><div class="ft-change-cell"><small>Konto</small><span>${this.esc(account)}</span></div><div class="ft-change-cell ft-change-right"><small>Betrag</small><strong class="ft-change-amount ${color}">${this.money(t.amount_cents)}</strong></div><div class="ft-change-cell"><small>Kategorie</small><span>${this.esc(category)}</span></div><div class="ft-change-cell ft-change-right"><small>Erfasst von</small><span>${this.esc(t.creator_name||'Nicht erfasst')}</span></div></div></article>`;
+          return window.FTChronicle.card({title:this.esc(t.description||'Buchung'),actions:this.changeEditButton(t.id),cells:[
+            {label:'Konto',value:this.esc(account)},
+            {label:'Betrag',value:this.money(t.amount_cents),right:true,amountClass:window.FTChronicle.amountClass(t.kind,t.amount_cents)},
+            {label:'Kategorie',value:this.esc(category)},
+            {label:'Erfasst von',value:this.esc(t.creator_name||'Nicht erfasst'),right:true}
+          ]});
         }).join(''):'';
         return `<section class="change-type-group"><button type="button" class="change-type-toggle" data-change-group="${this.esc(key)}" aria-expanded="${open}"><span><strong>${this.esc(label)}</strong><small>${items.length} ${items.length===1?'Buchung':'Buchungen'}</small></span><span class="change-type-symbol" aria-hidden="true">${open?'−':'+'}</span></button><div class="change-type-list" ${open?'':'hidden'}>${cards}</div></section>`;
       }).join('');
-      return `<section class="panel change-workspace"><div><h2>Buchungschronik · ${this.esc(this.label(this.month))}</h2><p class="change-intro">Alle aktiven Buchungen nach Buchungsdatum, neueste zuerst.</p></div>${feed||'<div class="change-empty">Keine Buchungen für die aktuelle Auswahl.</div>'}</section>`;
+      return `<section class="panel change-workspace"><div><h2>Buchungschronik</h2><p class="change-intro">Alle aktiven Buchungen nach Buchungsdatum, neueste zuerst.</p></div>${feed||'<div class="change-empty">Keine Buchungen für die aktuelle Auswahl.</div>'}</section>`;
     }
     money(cents){return (Number(cents)/100).toLocaleString('de-DE',{style:'currency',currency:'EUR'});}
     expressionCents(value){
@@ -274,7 +283,7 @@
     accountChoices(accounts,selected){const sorted=this.rankAccounts(accounts);const owners=this.ownerNames(accounts);let html='<option value="">Konto auswählen</option>';for(const owner of owners){const arr=sorted.filter(a=>this.owner(a)===owner);if(arr.length)html+=`<optgroup label="${this.esc(owner)}">${arr.map(a=>this.accountOption(a,selected)).join('')}</optgroup>`;}return html;}
     accountPicker(field,accounts,selected){
       const a=accounts.find(x=>x.id===selected);
-      return `<div class="account-picker"><select class="account-native" id="${field}" name="${field==='quick-target'||field==='transfer-edit-to'?'to_id':field==='transfer-edit-from'?'from_id':'account_id'}" ${field==='quick-target'?'disabled':'required'}>${this.accountChoices(accounts,selected)}</select><button type="button" class="account-trigger" data-account-open="${field}" aria-haspopup="dialog"><span><strong data-account-title="${field}">${a?this.esc(this.accountLabel(a)):'Konto auswählen'}</strong><small data-account-subtitle="${field}">${a?this.esc(this.owner(a)+' · '+this.bank(a)):'Tippen zum Auswählen'}</small></span><span class="account-chevron">⌄</span></button></div>`;
+      return `<div class="account-picker"><select class="account-native" id="${field}" name="${field==='quick-target'||field==='transfer-edit-to'||field==='proposal-target'?'to_id':field==='transfer-edit-from'?'from_id':'account_id'}" ${field==='quick-target'?'disabled':'required'}>${this.accountChoices(accounts,selected)}</select><button type="button" class="account-trigger" data-account-open="${field}" aria-haspopup="dialog"><span><strong data-account-title="${field}">${a?this.esc(this.accountLabel(a)):'Konto auswählen'}</strong><small data-account-subtitle="${field}">${a?this.esc(this.owner(a)+' · '+this.bank(a)):'Tippen zum Auswählen'}</small></span><span class="account-chevron">⌄</span></button></div>`;
     }
     masterPicker(field,name,choices,selected,label){
       const values=(choices||[]).filter(Boolean),current=values.includes(selected)?selected:(values[0]||'');
@@ -311,9 +320,9 @@
     openCategoryPicker(field='quick-category'){
       const select=this.shadowRoot.getElementById(field),modal=this.shadowRoot.getElementById('account-modal');
       if(!select||select.disabled||!modal)return;
-      const pickerKind=field==='proposal-category'?this.shadowRoot.getElementById('proposal-kind')?.value:field==='proposal-afterwork-category'?this.shadowRoot.getElementById('proposal-afterwork-kind')?.value:field==='edit-category'?this.shadowRoot.getElementById('edit-kind')?.value:this.shadowRoot.getElementById('quick-kind')?.value;const cats=(this.data?.categories||[]).filter(c=>c.kind===pickerKind&&(!c.archived||c.id===select.value)).sort((a,b)=>a.name.localeCompare(b.name,'de'));
+      const pickerKind=field==='proposal-category'?this.shadowRoot.getElementById('proposal-kind')?.value:field==='proposal-afterwork-category'?this.shadowRoot.getElementById('proposal-afterwork-kind')?.value:field==='edit-category'?this.shadowRoot.getElementById('edit-kind')?.value:this.shadowRoot.getElementById('quick-kind')?.value;const cats=(this.data?.categories||[]).filter(c=>c.kind===pickerKind&&(!c.archived||c.id===select.value)).sort((a,b)=>{const ranked=field==='quick-category'?(this._quickSuggestionData?.category_candidates||[]):[];const priority=id=>{const i=ranked.findIndex(r=>r.id===id);return i<0?999:i;};return priority(a.id)-priority(b.id)||a.name.localeCompare(b.name,'de');});
       const groups=new Map();for(const c of cats){const group=c.name.includes(' · ')?c.name.split(' · ')[0]:'Weitere Kategorien';if(!groups.has(group))groups.set(group,[]);groups.get(group).push(c);}
-      const rows=[...groups].map(([group,items])=>`<section class="account-picker-group"><h3 class="category-group-title">${this.esc(group)}</h3>${items.map(c=>`<button type="button" class="account-picker-row ${select.value===c.id?'selected':''}" data-category-id="${this.esc(c.id)}" data-search="${this.esc(c.name.toLocaleLowerCase('de'))}"><span class="account-picker-info"><strong>${this.esc(c.name.split(' · ').pop())}</strong></span><span class="account-picker-check">${select.value===c.id?'✓':''}</span></button>`).join('')}</section>`).join('');
+      const rows=[...groups].map(([group,items])=>`<section class="account-picker-group"><h3 class="category-group-title">${this.esc(group)}</h3>${items.map(c=>`<button type="button" class="account-picker-row ${select.value===c.id?'selected':''}" data-category-id="${this.esc(c.id)}" data-search="${this.esc(c.name.toLocaleLowerCase('de'))}"><span class="account-picker-info"><strong>${field==='quick-category'&&this._quickSuggestionData?.category_candidates?.some(r=>r.id===c.id)?'★ ':''}${this.esc(c.name.split(' · ').pop())}</strong></span><span class="account-picker-check">${select.value===c.id?'✓':''}</span></button>`).join('')}</section>`).join('');
       modal.innerHTML=`<div class="account-modal-backdrop" data-account-close></div><div class="account-dialog" role="dialog" aria-modal="true" aria-label="Kategorie auswählen"><div class="account-dialog-head"><strong>Kategorie auswählen</strong><button type="button" data-account-close aria-label="Schließen">✕</button></div><div class="account-dialog-search"><input type="search" placeholder="Kategorie suchen …" aria-label="Kategorien durchsuchen"/></div><div class="account-dialog-list"><button type="button" class="account-picker-row" data-category-id=""><strong>Ohne Kategorie</strong></button>${rows}</div></div>`;
       modal.hidden=false;const close=()=>{modal.hidden=true;modal.innerHTML='';};
       modal.querySelectorAll('[data-account-close]').forEach(b=>b.addEventListener('click',close));
@@ -344,6 +353,106 @@
       const key=this.preference('category_'+kind+'_'+String(description||'').trim().toLocaleLowerCase('de'));
       if(categories.some(c=>c.id===key&&c.kind===kind&&!c.archived))return key;
       return '';
+    }
+
+    bindQuickSuggestions(quick,categories,categorySelect){
+      this._bookingSuggestionCleanup?.();
+      const root=this.shadowRoot,k=quick.querySelector('#quick-kind'),desc=quick.querySelector('#quick-description'),cat=quick.querySelector('#quick-category'),acct=quick.querySelector('#quick-account'),target=quick.querySelector('#quick-target'),date=quick.querySelector('#quick-date');
+      const planSelect=quick.querySelector('#quick-plan-position'),planHint=quick.querySelector('#quick-plan-hint'),categoryHint=quick.querySelector('#quick-category-hint');
+      let positions=[],positionsMonth=null,planGeneration=0,sequence=0,timer=null,dead=false,applying=false,categoryManual=false,planManual=false,result=null;
+      const context=()=>({description:desc.value.trim(),kind:k.value,booked:date.value,account_id:acct.value,to_account_id:k.value==='transfer'?target.value:'',category_id:categoryManual?cat.value:''});
+      const categoryValue=id=>{
+        if(categoryManual||k.value==='transfer')return;
+        applying=true;
+        cat.value=[...cat.options].some(o=>o.value===id)?id:'';
+        cat.dispatchEvent(new Event('change',{bubbles:true}));
+        applying=false;
+      };
+      const renderChoices=()=>{
+        const selected=planSelect.value,kind=k.value==='transfer'?'saving_transfer':k.value;
+        const ranks=new Map((result?.plan_candidates||[]).map((p,i)=>[p.position_id,i]));
+        const candidates=positions.filter(p=>p.kind===kind).slice().sort((a,b)=>(ranks.get(a.position_id)??999)-(ranks.get(b.position_id)??999)||a.name.localeCompare(b.name,'de'));
+        planSelect.innerHTML='<option value="">Ohne Planbezug buchen</option>'+candidates.map(p=>`<option value="${this.esc(p.position_id)}">${ranks.has(p.position_id)?'★ ':''}${this.esc(p.name)} · offen ${this.money(p.remaining_cents)}</option>`).join('');
+        planSelect.value=planManual&&candidates.some(p=>p.position_id===selected)?selected:!planManual&&result?.plan_position_id&&candidates.some(p=>p.position_id===result.plan_position_id)?result.plan_position_id:'';
+        const chosen=candidates.find(p=>p.position_id===planSelect.value);
+        root.querySelector('#quick-plan-title').textContent=chosen?chosen.name:'Ohne Planbezug buchen';
+        root.querySelector('#quick-plan-subtitle').textContent=chosen?'Offen: '+this.money(chosen.remaining_cents):'Planposition auswählen';
+        if(planManual)planHint.textContent='Manuell gewählter Planbezug – die Auswahl bleibt erhalten.';
+        else if(chosen)planHint.textContent=result?.plan_ambiguous?'Wahrscheinlichster Planbezug vorausgewählt. Weitere passende Möglichkeiten stehen in der Auswahl (★). Bitte prüfen.':result?.plan_source==='category_pattern'?'Vorschlag: Beschreibung → Kategorie → passendes Sammelbudget im Buchungsmonat. Bitte prüfen.':'Passender Planbezug im Buchungsmonat aus Beschreibung und bisherigen Zuordnungen. Bitte prüfen.';
+        else if(result?.plan_candidates?.length)planHint.textContent=result.plan_released?'Mehrere oder nicht ausreichend eindeutige Treffer – Planposition auswählen (★).':'Planpositionen gefunden; automatische Vorauswahl erst im freigegebenen Monatsplan.';
+        else planHint.textContent='Planbezug wird anhand der Beschreibung und monatsübergreifender Zuordnungen gesucht. Erkannte Kategorien werden passenden Sammelbudgets zugeordnet.';
+      };
+      const invalidate=()=>{
+        result=null;this._quickSuggestionData=null;
+        categoryValue('');renderChoices();
+      };
+      const schedule=()=>{
+        const request=++sequence;clearTimeout(timer);invalidate();
+        if(categoryHint)categoryHint.textContent=categoryManual?'Kategorie manuell gewählt – bleibt erhalten.':desc.value.trim()?'Monatsübergreifende Vorschläge werden geprüft …':'Beschreibung eingeben – Kategorie und Planbezug werden vorgeschlagen.';
+        if(!desc.value.trim())return;
+        const snapshot=context(),key=JSON.stringify(snapshot);
+        timer=setTimeout(async()=>{
+          try{
+            const response=await this._hass.callWS({type:'finance_tracker/booking_suggestions',data:snapshot});
+            if(dead||request!==sequence||!quick.isConnected||key!==JSON.stringify(context()))return;
+            result=response;this._quickSuggestionData=response;
+            categoryValue(response.category_id||'');renderChoices();
+            if(categoryHint)categoryHint.textContent=categoryManual?'Kategorie manuell gewählt – bleibt erhalten.':response.category_id&&response.category_ambiguous?'Wahrscheinlichste Kategorie vorausgewählt. Alternativen stehen in der Auswahl (★). Bitte prüfen.':response.category_id?'Kategorie vorgeschlagen aus '+(response.category_candidates?.[0]?.source==='current_plan'?'passender Planposition.':'bisherigen Buchungen, einschließlich früherer Monate.'):(response.category_candidates?.length?'Mehrere oder nicht ausreichend eindeutige Kategorien – bitte auswählen (★).':'Keine ausreichend passende Kategorie gefunden.');
+          }catch(error){
+            if(dead||request!==sequence||!quick.isConnected||key!==JSON.stringify(context()))return;
+            result=null;this._quickSuggestionData=null;categoryValue('');renderChoices();
+            const detail=String(error.message||error);const restart=/unknown.command|unbekannter.*befehl|not.found/i.test(detail);
+            const unavailable='Vorschläge derzeit nicht verfügbar. '+(restart?'Nach dem Update Home Assistant vollständig neu starten. ':detail+' · ')+'Manuelle Auswahl bleibt möglich.';
+            if(categoryHint)categoryHint.textContent=unavailable;
+            if(!planManual)planHint.textContent=unavailable;
+            console.warn('Finance Tracker: Buchungsvorschläge nicht verfügbar',error);
+          }
+        },300);
+      };
+      const compatibleManual=()=>{
+        const p=positions.find(p=>p.position_id===planSelect.value);
+        if(p&&((p.account_id&&p.account_id!==acct.value)||(k.value==='transfer'&&p.to_account_id&&p.to_account_id!==target.value))){planManual=false;planSelect.value='';}
+      };
+      const loadQuickPlan=async()=>{
+        const month=date.value.slice(0,7);
+        if(month===positionsMonth){schedule();return;}
+        const generation=++planGeneration;positionsMonth=month;positions=[];planManual=false;planSelect.value='';
+        ++sequence;clearTimeout(timer);invalidate();planHint.textContent='Planpositionen werden geladen …';
+        try{
+          const data=month===this.month&&this.planActual?this.planActual:await this._hass.callWS({type:'finance_tracker/plan_actual',op:'list',data:{month}});
+          if(dead||generation!==planGeneration||!quick.isConnected)return;
+          positions=data?.positions||[];schedule();
+        }catch(error){
+          if(dead||generation!==planGeneration||!quick.isConnected)return;
+          schedule();planHint.textContent='Planpositionen nicht verfügbar: '+(error.message||String(error));
+        }
+      };
+      planSelect.addEventListener('change',()=>{planManual=true;renderChoices();});
+      cat.addEventListener('change',e=>{
+        if(applying)return;
+        if(e.isTrusted||cat.dataset.userChosen==='1')categoryManual=true;
+        schedule();
+      });
+      desc.addEventListener('input',schedule);
+      for(const field of [acct,target])field.addEventListener('change',()=>{compatibleManual();schedule();});
+      date.addEventListener('change',loadQuickPlan);
+      const sync=()=>{
+        categoryManual=false;delete cat.dataset.userChosen;planManual=false;planSelect.value='';
+        const transfer=k.value==='transfer';cat.disabled=transfer;target.disabled=!transfer;
+        root.querySelector('#quick-category-label').hidden=transfer;root.querySelector('#quick-to-label').hidden=!transfer;
+        root.querySelector('#quick-from-label .account-field-label').textContent=transfer?'Von Konto':'Zahlungskonto';
+        root.querySelector('#quick-save').textContent=transfer?'⇄ Umbuchung buchen':k.value==='income'?'+ Einnahme buchen':'✓ Ausgabe buchen';
+        cat.innerHTML='<option value="">Kategorie wählen</option>'+(transfer?'':categorySelect(k.value));
+        schedule();
+      };
+      root.querySelectorAll('[data-quick-kind]').forEach(b=>b.addEventListener('click',()=>{
+        if(k.value===b.dataset.quickKind)return;
+        k.value=b.dataset.quickKind;root.querySelectorAll('[data-quick-kind]').forEach(x=>x.classList.toggle('active',x===b));sync();loadQuickPlan();
+      }));
+      this._bookingSuggestionCleanup=()=>{dead=true;++sequence;++planGeneration;clearTimeout(timer);this._quickSuggestionData=null;};
+      loadQuickPlan();
+      return {loadQuickPlan,reset(){categoryManual=false;delete cat.dataset.userChosen;planManual=false;},
+        choosePlan:id=>{planSelect.value=id;planManual=true;categoryManual=Boolean(cat.value);++sequence;clearTimeout(timer);renderChoices();}};
     }
 
     async saveAccountMeta(a,changes){
@@ -420,7 +529,7 @@
       const orphan=unassigned.map(t=>`<div class="ft22-line"><span class="ft22-line-info"><strong>${esc(t.description)}</strong><small>${esc(unassignedKind(t))} · ${esc(unassignedCategory(t))}</small><small>${esc(window.FTDisplayDate(t.booked,true))} · nicht zugeordnet</small></span><span class="ft22-line-right"><strong>${money(t.unallocated_cents)}</strong>${this.planBookingActions(t.id,t.description)}</span></div>`).join('');
       return `<div class="ft22-workspace"><div class="ft22-workspace-title"><strong>Monatspositionen & Buchungen</strong></div>${sections}<section class="ft22-section"><h3>Ohne Planposition <small>${unassigned.length} ${unassigned.length===1?'Buchung':'Buchungen'}</small></h3>${orphan||'<p class="muted">Alle Buchungen sind vollständig zugeordnet.</p>'}</section></div>`;
     }
-    render(){
+    render(){this._bookingSuggestionCleanup?.();
       const d=this.data;const accounts=d?.accounts.filter(x=>x.active)??[];const categories=d?.categories??[];
       const today=new Date().toLocaleDateString('sv-SE');
       // Stufe 2.2: Buchungsmonat ist maßgeblich; Datum bleibt optional korrigierbar.
@@ -592,16 +701,12 @@ fieldset.ft22-position{box-sizing:border-box;min-inline-size:0;width:100%;margin
 .proposal-name strong{display:block;font-size:15px;line-height:1.3}
 .proposal-tail{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;min-width:0}
 .proposal-line + .actions{margin-top:12px;gap:10px;flex-wrap:wrap}
-.proposal-workspace>.proposal-status-group{border-top:1px solid var(--divider-color,#394657)}
-.proposal-workspace>.proposal-status-group:first-of-type{margin-top:14px}
-.proposal-status-toggle{display:flex!important;width:100%;min-height:48px;align-items:center;justify-content:space-between;gap:12px;padding:9px 4px!important;border:0!important;border-radius:0!important;background:transparent!important;color:inherit!important;text-align:left!important}
-.proposal-status-toggle>span:first-child{display:flex;align-items:baseline;gap:9px;min-width:0}
-.proposal-status-toggle strong{font-size:15px;color:#5eead4}
-.proposal-status-toggle small{font-size:11px;white-space:nowrap}
-.proposal-status-symbol{width:26px;height:26px;flex:0 0 26px;display:grid;place-items:center;border:1px solid var(--divider-color,#344154);border-radius:7px;font-size:17px;color:#5eead4}
-.proposal-status-list{padding:1px 0 8px}
-.proposal-status-list[hidden]{display:none!important}
-.proposal-item{padding:12px!important;margin:8px 0!important}
+.proposal-status-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.proposal-status-button{min-width:0;min-height:44px;padding:8px 4px!important;border-radius:10px!important;font-size:13px;white-space:normal}
+.proposal-status-button[aria-pressed="true"]{border-color:var(--primary-color,#4c9aff);background-color:var(--primary-color,#4c9aff);color:var(--text-primary-color,#fff);font-weight:700}
+.proposal-status-list{padding:0 0 8px;min-width:0}.proposal-status-list[hidden]{display:none!important}
+.proposal-kind-group{margin:12px 0;min-width:0}.proposal-kind-head{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;padding:10px 12px;border:1px solid var(--divider-color,#607484);border-radius:10px;background:var(--ft-group,var(--secondary-background-color,#314858));color:var(--ft-group-text,var(--primary-text-color,#fff));font-size:13px;font-weight:600}.proposal-kind-head small{font-weight:400;white-space:nowrap}
+.proposal-item{padding:12px!important;margin:12px 0 8px!important;min-width:0}.proposal-item legend{max-width:calc(100% - 20px);padding:0 6px;overflow-wrap:anywhere}
 .proposal-values{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:0}.proposal-values small{text-align:right;line-height:1.25}
 .proposal-linked-list{display:grid;gap:8px;margin:12px 0}.proposal-linked-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 11px;border:1px solid var(--divider-color,#415266);border-radius:10px}.proposal-linked-row span{display:flex;flex-direction:column;min-width:0}.proposal-linked-row small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .proposal-pencil{align-self:center}
@@ -747,7 +852,7 @@ fieldset.ft22-position{box-sizing:border-box;min-inline-size:0;width:100%;margin
 /* Ein einziges Auswahlkonzept: native Selects bleiben nur als Formularwert erhalten. */
 .account-picker>.account-native,.account-picker>select.account-native{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;max-width:1px!important;padding:0!important;margin:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;clip-path:inset(50%)!important;border:0!important}
 .account-picker{position:relative!important}
-.account-picker>.account-trigger{display:flex!important;width:100%!important;min-height:44px!important;align-items:center!important;justify-content:space-between!important;box-sizing:border-box!important}
+.history-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch}.history-filters label{min-width:0;grid-template-rows:auto 1fr}.history-filters .account-trigger{height:100%;min-width:0}.history-filters .account-trigger span:first-child{min-width:0;overflow-wrap:anywhere}.account-picker>.account-trigger{display:flex!important;width:100%!important;min-height:44px!important;align-items:center!important;justify-content:space-between!important;box-sizing:border-box!important}
 .account-dialog-list .account-picker-row{min-height:44px!important}
 
 /* Phase E.1: Zuordnungsfelder verwenden denselben Dialog wie Konto/Kategorie. */
@@ -794,23 +899,10 @@ fieldset.ft22-position{box-sizing:border-box;min-inline-size:0;width:100%;margin
 .ft-owner-group .owner-actions{flex:0 0 auto}
 @media(max-width:440px){.ft-owner-group .owner-actions button{font-size:12px;padding:7px 9px;min-width:0}.ft-owner-title{font-size:16px}}
 
-/* DEV2: always-loaded, scoped card layout; independent of quick booking form. */
-.change-workspace .change-type-list{gap:6px}
-.change-workspace .change-card.ft-change-tile{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:8px!important;padding:12px!important;min-width:0;max-width:100%}
-.ft-change-tile .change-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding-bottom:8px;border-bottom:1px solid var(--divider-color,#394657)}
-.ft-change-tile .change-subject{flex:1;min-width:0;font-size:14px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
-.ft-change-tile .change-actions{display:flex;gap:6px;flex-shrink:0}.ft-change-tile .change-void{color:var(--error-color,#ef5350);border:1px solid var(--error-color,#ef5350)}
-.ft-change-tile .change-pencil{flex:0 0 32px;width:32px;min-width:32px;height:32px;min-height:32px;padding:0!important;margin:0!important;display:grid;place-items:center}
-.ft-change-tile .ft-change-grid,.ft-change-tile .ft-change-footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;align-items:start}
-.ft-change-tile .ft-change-cell{display:grid;gap:3px;min-width:0;font-size:13px;line-height:1.35;overflow-wrap:anywhere;white-space:normal}
-.ft-change-tile .ft-change-cell small{display:block;font-size:11px;line-height:1.3;font-weight:400;color:var(--secondary-text-color,#a0aec0)}
-.ft-change-right{text-align:right;align-items:flex-end}.ft-change-right strong{display:block;width:100%;text-align:right;font-variant-numeric:tabular-nums}
 .ft-balance-total{text-align:right;font-size:26px;font-weight:700;margin:10px 0;font-variant-numeric:tabular-nums}.ft-balance-tail{display:flex;align-items:center;gap:10px;text-align:right;flex-shrink:0}.ft-balance-row{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;margin-top:8px}.ft-balance-row small,.ft-balance-row strong,.ft-change-grid>div>small,.ft-change-grid>div>strong{display:block}.ft-balance-row>span:first-child{min-width:0;overflow-wrap:anywhere}.ft-balance-tail strong{font-variant-numeric:tabular-nums}.ft-owner-head .ft-owner-toggle{width:100%}.ft-owner-list .account-name{flex:1;min-width:0}.ft-owner-list .account-line .ft-pencil{order:3;margin-left:auto}.ft-balance-total+.ft-change-grid>div{text-align:right}
-.ft-change-tile .ft-change-amount{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
 .ft-change-tile .ft-change-before span{color:var(--secondary-text-color,#a0aec0)}
 .ft-change-tile .ft-change-after span{color:#5ccbc4}
-.ft-change-tile .ft-change-footer{border-top:1px solid var(--divider-color,#394657);padding-top:8px}
-.ft-change-tile .ft-change-footer .ft-change-cell{font-size:11px;font-variant-numeric:tabular-nums}
+${window.FTChronicleStyles||''}
 .owner{border:1px solid var(--divider-color,#394657);border-radius:12px;margin:12px 0;overflow:hidden;min-width:0}.owner-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;text-align:left;border:0;border-radius:0;gap:8px;padding:13px;background:var(--primary-background-color,#111827)}.owner-toggle strong{font-variant-numeric:tabular-nums}.owner-value,.finding-counts{display:flex;align-items:center;gap:12px;flex-shrink:0}.owner-symbol{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:1px solid var(--divider-color,#394657);border-radius:7px;font-size:18px;font-weight:700}.finding-counts{gap:14px;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}.owner-content{padding:10px;min-width:0}
 button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;font-size:17px!important;line-height:1!important;border-radius:8px!important}button.ft-trash{color:#fca5a5!important;border:1px solid #b45353!important}
 
@@ -822,6 +914,7 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
 .category-tree .category-owner button[data-new-sub-group]{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;border-radius:8px!important;line-height:1!important;font-size:17px!important}
 
 ${window.FTButtonStyles||''}
+${window.FTDisclosureStyles||''}
 </style>`;
       const tabs=''; // Unteransichten werden einheitlich vom SuperHeader gesteuert
       let body='';
@@ -870,15 +963,19 @@ ${window.FTButtonStyles||''}
             const primaryAmount=x.status==='open'?remaining:x.status==='confirmed'?actual:plan;
             const primaryLabel=x.status==='open'?'Offen':x.status==='confirmed'?'Gebucht':'Plan';
             const secondary=x.status==='open'?(actual>0?`Plan ${this.money(signed(plan))} · bereits gebucht ${this.money(signed(actual))}`:`Planbetrag ${this.money(signed(plan))}`):x.status==='confirmed'?`Plan ${this.money(signed(plan))}${actual>plan?' · '+this.money(signed(actual-plan))+' über Plan':' · vollständig zugeordnet'}`:`Planbetrag ${this.money(signed(plan))}`;
-            const proposalForm=this.proposalEdit?.name===x.source_name&&this.proposalEdit?.kind===x.kind&&x.status==='open'?`<section class="panel" id="proposal-form"><h2>Zahlung bestätigen</h2><p>${this.esc(selected.source_name)} · Plan: ${this.money(selected.planned_cents)} · bereits gebucht: ${this.money((selected.kind==='expense'?-1:1)*Math.abs(Number(selected.actual_cents||0)))} · offen: ${this.money((selected.kind==='expense'?-1:1)*Math.abs(Number(selected.remaining_cents??Math.abs(selected.planned_cents||0))))}</p><form id="confirm-proposal"><label>Tatsächliches Buchungsdatum<input type="date" name="booked" value="${this.esc(today.startsWith(d.month)?today:d.month+'-01')}" min="${this.esc(d.month)}-01" max="${this.esc(d.month)}-31" required/></label><label>Abbuchungs- / Eingangskonto${this.accountPicker("proposal-account",accounts,selected.account_id||"")}</label><label>Tatsächlicher Betrag (€)<input name="amount_eur" value="${(Math.abs(Number(selected.remaining_cents??selected.planned_cents??0))/100).toFixed(2).replace('.',',')}" inputmode="decimal" required/></label><label>Beschreibung<input name="description" maxlength="240" value="${this.esc(selected.source_name)}" required/></label><label>Buchungsart<select name="booking_kind" id="proposal-kind"><option value="expense" ${selected.kind==='expense'?'selected':''}>Ausgabe</option><option value="income" ${selected.kind==='income'?'selected':''}>Einnahme</option></select></label><label>Kategorie${this.categoryPicker(categories.filter(c=>c.kind===selected.kind),selected.category_id||'','proposal-category')}</label><button type="submit" class="primary">✓ Als Ist-Buchung übernehmen</button><button type="button" id="cancel-proposal">Abbrechen</button></form></section>`:'';
+            const proposalForm=this.proposalEdit?.name===x.source_name&&this.proposalEdit?.kind===x.kind&&x.status==='open'?`<section class="panel" id="proposal-form"><h2>Zahlung bestätigen</h2><p>${this.esc(selected.source_name)} · Plan: ${this.money(selected.planned_cents)} · bereits gebucht: ${this.money((selected.kind==='expense'?-1:1)*Math.abs(Number(selected.actual_cents||0)))} · offen: ${this.money((selected.kind==='expense'?-1:1)*Math.abs(Number(selected.remaining_cents??Math.abs(selected.planned_cents||0))))}</p><form id="confirm-proposal"><label>Tatsächliches Buchungsdatum<input type="date" name="booked" value="${this.esc(today.startsWith(d.month)?today:d.month+'-01')}" min="${this.esc(d.month)}-01" max="${this.esc(d.month)}-31" required/></label><label>${selected.kind==='saving_transfer'?'Ursprungskonto':'Abbuchungs- / Eingangskonto'}${this.accountPicker("proposal-account",accounts,selected.account_id||"")}</label>${selected.kind==='saving_transfer'?`<label>Zielkonto${this.accountPicker("proposal-target",accounts,selected.to_account_id||"")}</label><input type="hidden" name="booking_kind" value="saving_transfer">`:``}<label>Tatsächlicher Betrag (€)<input name="amount_eur" value="${(Math.abs(Number(selected.remaining_cents??selected.planned_cents??0))/100).toFixed(2).replace('.',',')}" inputmode="decimal" required/></label><label>Beschreibung<input name="description" maxlength="240" value="${this.esc(selected.source_name)}" required/></label>${selected.kind!=='saving_transfer'?`<label>Buchungsart<select name="booking_kind" id="proposal-kind"><option value="expense" ${selected.kind==='expense'?'selected':''}>Ausgabe</option><option value="income" ${selected.kind==='income'?'selected':''}>Einnahme</option></select></label><label>Kategorie${this.categoryPicker(categories.filter(c=>c.kind===selected.kind),selected.category_id||'','proposal-category')}</label>`:``}<button type="submit" class="primary">✓ Als Ist-Buchung übernehmen</button><button type="button" id="cancel-proposal">Abbrechen</button></form></section>`:'';
             const openActions=x.status==='open'?`<div class="actions" style="justify-content:flex-start"><button data-proposal-edit="${this.esc(x.source_name)}" data-proposal-kind="${x.kind}" class="primary">✓ Prüfen & bestätigen</button>${actual===0?`<button data-proposal-skip="${this.esc(x.source_name)}" data-proposal-kind="${x.kind}">Entfällt</button>`:''}</div>`:'';
-            return `<div class="panel proposal-item"><div class="proposal-line"><div class="proposal-name"><strong>${this.esc(x.source_name)}</strong></div><div class="proposal-tail"><span class="proposal-values"><strong class="proposal-amount ${x.kind==='income'?'positive':'negative'}">${primaryLabel}: ${this.money(signed(primaryAmount))}</strong><small class="muted">${secondary}</small></span>${pencil}</div></div>${proposalForm}${openActions}</div>`;
+            return `<fieldset class="panel proposal-item"><legend class="proposal-name"><strong>${this.esc(x.source_name)}</strong></legend><div class="proposal-line"><div class="proposal-tail"><span class="proposal-values"><strong class="proposal-amount ${x.kind==='income'?'positive':'negative'}">${primaryLabel}: ${this.money(signed(primaryAmount))}</strong><small class="muted">${secondary}</small></span>${pencil}</div></div>${proposalForm}${openActions}</fieldset>`;
           };
           const statusGroups=[['open','Offen'],['confirmed','Gebucht'],['skipped','Entfallen']];
-          const grouped=statusGroups.map(([status,label])=>{
-            const kindOrder={expense:0,saving_transfer:1,transfer:1,income:2};
-            const items=proposals.filter(x=>x.status===status).sort((a,b)=>(kindOrder[a.kind]??9)-(kindOrder[b.kind]??9)||String(a.source_name||'').localeCompare(String(b.source_name||''),'de',{sensitivity:'base'})),expanded=this.proposalStatusOpen.has(status);
-            return `<section class="proposal-status-group"><button type="button" class="proposal-status-toggle" data-proposal-status="${status}" aria-expanded="${expanded}"><span><strong>${label}</strong><small>${items.length} ${items.length===1?'Position':'Positionen'}</small></span><span class="proposal-status-symbol" aria-hidden="true">${expanded?'−':'+'}</span></button><div class="proposal-status-list" ${expanded?'':'hidden'}>${items.map(proposalMarkup).join('')||'<p class="muted proposal-empty">Keine Positionen in diesem Status.</p>'}</div></section>`;
+          const statusButtons=statusGroups.map(([status,label])=>{const count=proposals.filter(x=>x.status===status).length;return `<button type="button" class="proposal-status-button" data-proposal-status="${status}" aria-pressed="${this.proposalStatusOpen.has(status)}">${label} (${count})</button>`;}).join('');
+          const kindGroups=[['Ausgaben',['expense']],['Umbuchungen',['saving_transfer','transfer']],['Einnahmen',['income']]];
+          const grouped=`<div class="proposal-status-buttons" role="group" aria-label="Status der Buchungsvorschläge">${statusButtons}</div>`+statusGroups.map(([status,label])=>{
+            const items=proposals.filter(x=>x.status===status).sort((a,b)=>String(a.source_name||'').localeCompare(String(b.source_name||''),'de',{sensitivity:'base'}));
+            const groups=kindGroups.map(([name,kinds])=>{const entries=items.filter(x=>kinds.includes(x.kind));return entries.length?`<section class="proposal-kind-group"><div class="proposal-kind-head"><span>${name}</span><small>${entries.length} ${entries.length===1?'Position':'Positionen'}</small></div>${entries.map(proposalMarkup).join('')}</section>`:'';}).join('');
+            const other=items.filter(x=>!kindGroups.some(([,kinds])=>kinds.includes(x.kind)));
+            const fallback=other.length?`<section class="proposal-kind-group"><div class="proposal-kind-head"><span>Weitere Positionen</span><small>${other.length} ${other.length===1?'Position':'Positionen'}</small></div>${other.map(proposalMarkup).join('')}</section>`:'';
+            return `<div class="proposal-status-list" aria-label="${label}" ${this.proposalStatusOpen.has(status)?'':'hidden'}>${groups}${fallback||''}${items.length?'':'<p class="muted proposal-empty">Keine Positionen in diesem Status.</p>'}</div>`;
           }).join('');
           const afterworkProposal=this.proposalAfterwork?proposals.find(x=>x.source_name===this.proposalAfterwork.name&&x.kind===this.proposalAfterwork.kind):null;
           const afterworkLinks=afterworkProposal?.linked_transactions||[];
@@ -886,7 +983,7 @@ ${window.FTButtonStyles||''}
           const afterworkEditable=afterworkTx?editable(afterworkTx):false;
           const linkedChoiceMarkup=afterworkLinks.length?`<div class="proposal-linked-list">${afterworkLinks.map(link=>`<div class="proposal-linked-row"><span><strong>${this.esc(link.description||'Buchung')}</strong><small>${this.esc(window.FTDisplayDate(link.booked,true))} · dieser Planposition zugeordnet ${this.money((afterworkProposal.kind==='expense'?-1:1)*Math.abs(Number(link.linked_cents||0)))}</small></span><button type="button" class="ft-pencil" data-proposal-afterwork-transaction="${this.esc(link.transaction_id)}" title="Buchung bearbeiten" aria-label="Buchung bearbeiten"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4-.8L19.2 8a2.1 2.1 0 0 0-3-3L5 16.2 4 20ZM14.5 6.7l2.8 2.8"/></svg></button></div>`).join('')}</div>`:'';
           const afterworkModal=afterworkProposal?`<div class="proposal-afterwork-modal" role="dialog" aria-modal="true" aria-label="${afterworkProposal.status==='confirmed'?'Gebuchte Position nacharbeiten':'Entfallene Position nacharbeiten'}"><div class="proposal-afterwork-backdrop" data-proposal-afterwork-close></div><section class="proposal-afterwork-dialog"><div class="top"><div><div class="eyebrow">Vorschläge aus Planung</div><h2>${afterworkProposal.status==='confirmed'?'Gebuchte Position nacharbeiten':'Entfallene Position nacharbeiten'}</h2></div><button type="button" data-proposal-afterwork-close aria-label="Schließen">✕</button></div><div class="afterwork-note"><strong>${this.esc(afterworkProposal.source_name)}</strong><br><small>Plan ${this.money(afterworkProposal.planned_cents)} · zugeordnet ${this.money((afterworkProposal.kind==='expense'?-1:1)*Math.abs(Number(afterworkProposal.actual_cents||0)))}</small></div>${afterworkProposal.status==='confirmed'?(afterworkTx?(afterworkEditable?` ${this.bookingEditorMarkup(afterworkTx,accounts,categories)}${afterworkLinks.length>1?'<button type="button" data-proposal-afterwork-back>Andere Buchung wählen</button>':''}`:`<p class="muted">Die ausgewählte Ist-Buchung ist durch einen Monatsabschluss gesperrt und kann hier nicht verändert werden.</p><div class="actions">${afterworkLinks.length>1?'<button type="button" data-proposal-afterwork-back>Andere Buchung wählen</button>':''}<button type="button" data-proposal-afterwork-close>Schließen</button></div>`):`${afterworkLinks.length>1?'<p>Mehrere Ist-Buchungen sind mit dieser Planposition verknüpft. Bitte die zu bearbeitende Buchung auswählen.</p>':afterworkLinks.length===1?'<p>Die zugeordnete Ist-Buchung auswählen und nacharbeiten.</p>':'<p class="muted">Keine aktive Ist-Buchung konnte zu dieser Planposition aufgelöst werden.</p>'}${linkedChoiceMarkup}<div class="actions"><button type="button" data-proposal-afterwork-close>Schließen</button></div>`):`<p>Für eine entfallene Position existiert keine Ist-Buchung. Die Nacharbeit setzt ausschließlich die Entscheidung zurück; anschließend kann die Position erneut geprüft und gebucht werden.</p><div class="actions"><button type="button" class="primary" data-proposal-reopen>Zurück auf offen</button><button type="button" data-proposal-afterwork-close>Schließen</button></div>`}</section></div>`:'';
-          body=`${window.FTInterest.proposalMarkup(this)}<section class="panel proposal-workspace"><h2>Buchungsvorschläge · ${this.esc(d.month)}</h2><p>${this.proposals?.released?'Planpositionen werden mit ausdrücklich zugeordneten Ist-Buchungen abgeglichen. Bereits gebuchte Beträge werden angerechnet; nur der verbleibende Rest wird noch als offen angeboten.':'Für diesen Monat ist kein freigegebener Plan vorhanden. Erst nach Freigabe erscheinen Buchungsvorschläge.'}</p>${this.proposals?.released?grouped:'<p class="muted">Keine Vorschläge verfügbar.</p>'}</section>${afterworkModal}`;
+          body=`<section class="panel proposal-workspace"><h2>Buchungsvorschläge</h2><p>${this.proposals?.released?'Planpositionen werden mit ausdrücklich zugeordneten Ist-Buchungen abgeglichen. Bereits gebuchte Beträge werden angerechnet; nur der verbleibende Rest wird noch als offen angeboten.':'Für diesen Monat ist kein freigegebener Plan vorhanden. Erst nach Freigabe erscheinen Buchungsvorschläge.'}</p>${this.proposals?.released?grouped:'<p class="muted">Keine Vorschläge verfügbar.</p>'}</section>${afterworkModal}`;
 
         }
         if(this.tab==='changes'){
@@ -901,7 +998,7 @@ ${window.FTButtonStyles||''}
           const grouped=groupOrder.map(type=>({type,label:groupLabels[type],events:events.filter(e=>e.change_type===type)})).filter(g=>g.events.length);
           const other=events.filter(e=>!groupOrder.includes(e.change_type));if(other.length)grouped.push({type:'other',label:'Weitere Änderungen',events:other});
           const feed=grouped.map(group=>{const open=this.changeGroupsOpen.has(group.type);return `<section class="change-type-group"><button type="button" class="change-type-toggle" data-change-group="${this.esc(group.type)}" aria-expanded="${open}"><span><strong>${this.esc(group.label)}</strong><small>${group.events.length} ${group.events.length===1?'Änderung':'Änderungen'}</small></span><span class="change-type-symbol" aria-hidden="true">${open?'−':'+'}</span></button><div class="change-type-list" ${open?'':'hidden'}>${group.events.map(eventMarkup).join('')}</div></section>`;}).join('');
-          body=filters+this.renderBookingChronicle(d)+`<section class="panel change-workspace"><div><h2>Buchungsänderungen · ${this.esc(this.label(this.month))}</h2><p class="change-intro">Nur nachträgliche Änderungen an bestehenden Buchungen. Neuanlagen werden nicht aufgeführt. Die Gruppen sind nach Änderungsinhalt gegliedert und innerhalb jeder Gruppe nach Änderungszeitpunkt sortiert.</p></div>${events.length?feed:'<div class="change-empty">Keine nachträglichen Buchungsänderungen für die aktuelle Auswahl.</div>'}${this.audit?.truncated?'<p class="muted">Es werden maximal 500 Änderungen angezeigt.</p>':''}</section>`;
+          body=filters+this.renderBookingChronicle(d)+`<section class="panel change-workspace"><div><h2>Buchungsänderungen</h2><p class="change-intro">Nur nachträgliche Änderungen an bestehenden Buchungen. Neuanlagen werden nicht aufgeführt. Die Gruppen sind nach Änderungsinhalt gegliedert und innerhalb jeder Gruppe nach Änderungszeitpunkt sortiert.</p></div>${events.length?feed:'<div class="change-empty">Keine nachträglichen Buchungsänderungen für die aktuelle Auswahl.</div>'}${this.audit?.truncated?'<p class="muted">Es werden maximal 500 Änderungen angezeigt.</p>':''}</section>`;
         }
         if(this.tab==='balances')body=this.renderBalances(d);
         if(this.tab==='overview'){
@@ -913,13 +1010,13 @@ ${window.FTButtonStyles||''}
           <div class="quick-tabs"><button type="button" data-quick-kind="expense" class="active">− Ausgabe</button><button type="button" data-quick-kind="income">+ Einnahme</button><button type="button" data-quick-kind="transfer">⇄ Umbuchung</button></div>
           <form id="quick-book" autocomplete="off"><input type="hidden" name="kind" id="quick-kind" value="expense"/>
           <label>Betrag (€)<input name="amount_eur" id="quick-amount" class="quick-amount" type="text" inputmode="text" autocomplete="off" placeholder="z. B. 120/3+5" required/><small id="quick-amount-result" aria-live="polite">Rechnung eingeben – Ergebnis wird als Betrag gebucht</small></label>
-          <label>Beschreibung<input name="description" id="quick-description" maxlength="240" placeholder="z. B. REWE, Drogerie, Tankstelle" required/></label>
+          <label>Beschreibung<input name="description" id="quick-description" maxlength="240" placeholder="z. B. REWE, Drogerie, Tankstelle" required/><small id="quick-category-hint" aria-live="polite">Beschreibung eingeben – Vorschläge aus bisherigen Buchungen.</small></label>
           <div class="quick-grid"><div class="account-field" id="quick-from-label"><span class="account-field-label">Zahlungskonto</span>${this.accountPicker("quick-account",accounts,source)}</div>
           <div class="account-field" id="quick-category-label"><span class="account-field-label">Kategorie</span>${this.categoryPicker(categories.filter(c=>c.kind==='expense'))}</div>
           <div class="account-field" id="quick-to-label" hidden><span class="account-field-label">Zielkonto</span>${this.accountPicker("quick-target",accounts,ordered.find(a=>a.id!==source&&this.paymentAccount(a))?.id||"")}</div>
           </div><details class="ft-quick-advanced"><summary>Weitere Angaben · Buchungsdatum & Vorlage</summary><label>Datum<input name="booked" id="quick-date" type="date" value="${defaultBookingDate(this.month)}" required/></label>
           </details><div id="quick-plan-box" class="quick-plan-box"><label>Planposition (Plan-Ist-Abgleich)<div class="account-picker"><select class="account-native" id="quick-plan-position" name="plan_position_id"><option value="">Ohne Planbezug buchen</option></select><button type="button" class="account-trigger" data-plan-open="quick-plan-position" aria-haspopup="dialog"><span><strong id="quick-plan-title">Ohne Planbezug buchen</strong><small id="quick-plan-subtitle">Planposition auswählen</small></span><span class="account-chevron">⌄</span></button></div></label><small id="quick-plan-hint">Passende Positionen des Buchungsmonats werden vorgeschlagen. Die Zuordnung erfolgt beim Speichern.</small></div>
-          <p class="muted account-note">Letztes Zahlungskonto, danach Favorit, wird vorausgewählt. Bekannte Beschreibungen schlagen die Kategorie vor. Konten sind nach Inhaber und Typ sortiert; Favoriten stehen oben.</p>
+          <p class="muted account-note">Letztes Zahlungskonto, danach Favorit, wird vorausgewählt. Beschreibungen schlagen Kategorie und Planbezug anhand bisheriger Monate vor. Manuelle Auswahlen bleiben erhalten. Konten sind nach Inhaber und Typ sortiert; Favoriten stehen oben.</p>
           <details class="ft-quick-advanced"><summary>Als Monatsvorlage speichern (optional)</summary><label style="display:flex;align-items:center;gap:9px"><input type="checkbox" id="quick-as-template" style="width:auto">Als Planungsvorlage für ausgewählte Monate speichern</label><div id="quick-template-months" hidden><p class="muted">Jährlich wiederkehrende Kalendermonate (Januar–Dezember). Keine automatische Ist-Buchung.</p><style>.quick-month-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.quick-month-chip{display:flex;align-items:center;gap:7px;min-width:0;padding:9px 8px;border:1px solid #344657;border-radius:9px;cursor:pointer}.quick-month-chip input{width:16px;height:16px;flex-shrink:0;margin:0}.quick-month-chip span{font-size:12px;white-space:normal}@media(max-width:420px){.quick-month-grid{gap:5px}.quick-month-chip{padding:7px 4px;gap:4px}}
 button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;width:32px!important;min-width:32px!important;max-width:32px!important;height:32px!important;min-height:32px!important;max-height:32px!important;padding:0!important;margin:0!important;font-size:17px!important;line-height:1!important;border-radius:8px!important}button.ft-trash{color:#fca5a5!important;border:1px solid #b45353!important}
 </style><div class="quick-month-grid">${Array.from({length:12},(_,i)=>{const m=String(i+1).padStart(2,'0');return `<label class="quick-month-chip"><input type="checkbox" name="template_month" value="${m}"><span>${new Date(2024,i,1).toLocaleDateString('de-DE',{month:'short'})}</span></label>`;}).join('')}</div></div></details><div class="ft22-quick-footer"><button type="submit" class="primary" id="quick-save" ${accounts.length?'':'disabled'}>✓ Ausgabe buchen</button><button type="button" class="ft22-quick-close" data-ft22-close-quick>✕ Schließen</button></div></form></div>`:''}`;
@@ -927,10 +1024,7 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
         if(this.tab==='overview')body+=this.renderPlanWorkspace();
       }
       const previousTabScroll=this._tabScrollLeft??this.shadowRoot.querySelector('.tabs')?.scrollLeft??0;
-      const interestProposal=this.tab==='proposals'&&this.proposals?.month===this.month&&Boolean(
-        this.proposals.interest?.open?.length||this.proposals.interest?.confirmed?.length||this.proposals.interest?.error
-      );
-      if(this.context!=='master'&&!(this.availablePlanMonths||[]).includes(this.month)&&!interestProposal)body='<section class="panel" role="status"><h2>Keine freigegebene Monatsplanung</h2><p>Für den ausgewählten Monat liegt keine freigegebene Planung vor. Es werden keine Buchungsinhalte eines anderen Monats angezeigt.</p></section>';
+      if(this.context!=='master'&&!(this.availablePlanMonths||[]).includes(this.month))body='<section class="panel" role="status"><h2>Keine freigegebene Monatsplanung</h2><p>Für den ausgewählten Monat liegt keine freigegebene Planung vor. Es werden keine Buchungsinhalte eines anderen Monats angezeigt.</p></section>';
       this.shadowRoot.innerHTML=style+stage22Style+`<main class="wrap"><div class="sticky-header-group"><header class="top finance-head ft-page-head"><button type="button" class="ha-sidebar-toggle" data-ha-sidebar title="Home-Assistant-Seitenleiste öffnen" aria-label="Home-Assistant-Seitenleiste einblenden">☰</button><div class="ft22-header-identity">${this.context==='master'?`<div class="title">Stammdaten</div><div class="sub">Konten, Kategorien und Benachrichtigungen verwalten</div>`:`<div class="title">Monatsübersicht</div><div class="sub">Buchungen, Konten und Planungsvorschläge</div>`}</div>${this.context==='master'?'':`<div class="month-controls"><button type="button" id="prev-month" title="Vorheriger Monat" aria-label="Vorheriger Monat"><svg data-ft-month-icon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg></button>${this.monthPickerMarkup()}<select id="month" aria-label="Monat auswählen">${this.monthChoices().slice().sort((a,b)=>b.localeCompare(a)).map(m=>`<option value="${this.esc(m)}" ${m===this.month?'selected':''}>${this.esc(this.label(m))}</option>`).join('')}</select><button type="button" id="next-month" title="Nächster Monat" aria-label="Nächster Monat"><svg data-ft-month-icon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 5 7 7-7 7"/></svg></button><button type="button" id="refresh-month" title="Ansicht aktualisieren" aria-label="Ansicht aktualisieren"><svg data-ft-month-icon viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-3M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14.5 3M20 20v-5h-5"/></svg></button><button type="button" id="header-booking-search" class="ft-header-search" aria-label="Buchungssuche" title="Buchungssuche"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></button></div>`}</header></div>${this.message?`<div class="notice">${this.esc(this.message)}</div>`:''}${this.tab==='notifications'?this.notificationMarkup():this.tab==='design'?this.designMarkup():d?body:'<section class="panel">Daten werden geladen …</section>'}${bookingModal}<div id="account-modal" class="account-modal" hidden></div></main>`;
       const updateDesignPreview=()=>{
         const d=this._designDraft,preview=this.shadowRoot.querySelector('.ft-design-preview'),card=preview?.querySelector('.ft-design-preview-card');
@@ -984,18 +1078,6 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
         finally{this._notificationBusy=false;if(this.tab==='notifications')this.render();}
       }));
       if(this.shadowRoot.querySelector('.tabs')){const nav=this.shadowRoot.querySelector('.tabs');nav.scrollLeft=previousTabScroll;nav.addEventListener('scroll',()=>{this._tabScrollLeft=nav.scrollLeft;},{passive:true});}
-      this.shadowRoot.querySelectorAll('[data-ftir-review]').forEach(b=>b.onclick=()=>{
-        const p=this.proposals?.interest?.open.find(x=>x.key===b.dataset.ftirReview);
-        if(p)window.FTInterest.review(this,p,categories);
-      });
-      this.shadowRoot.querySelectorAll('[data-ftir-booked]').forEach(b=>b.onclick=()=>{
-        try{this.openBookingEditor(b.dataset.ftirBooked);}
-        catch(error){window.FTDialog.alert('Zinsgutschrift',error.message||String(error));}
-      });
-      this.shadowRoot.querySelectorAll('[data-ftir-void]').forEach(b=>b.onclick=async()=>{
-        try{await this.voidBooking(b.dataset.ftirVoid);}
-        catch(error){await window.FTDialog.alert('Zinsgutschrift',error.message||String(error));}
-      });
       this.shadowRoot.querySelectorAll('[data-ftir-settings]').forEach(b=>b.onclick=()=>{
         const account=accounts.find(a=>a.id===b.dataset.ftirSettings);
         if(account)window.FTInterest.settings(this,account,accounts,categories);
@@ -1035,11 +1117,11 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
         const form=e.currentTarget;
         const f=Object.fromEntries(new FormData(form));
         let amount;
-        try{amount=Math.abs(this.cents(f.amount_eur));if(amount<=0)throw Error('Betrag muss größer als null sein');if(!f.account_id)throw Error('Bitte ein Konto wählen');if(!f.description?.trim())throw Error('Beschreibung fehlt');}
+        try{amount=Math.abs(this.cents(f.amount_eur));if(amount<=0)throw Error('Betrag muss größer als null sein');if(!f.account_id)throw Error('Bitte ein Konto wählen');if(f.booking_kind==='saving_transfer'&&(!f.to_id||f.to_id===f.account_id))throw Error('Bitte ein abweichendes Zielkonto wählen');if(!f.description?.trim())throw Error('Beschreibung fehlt');}
         catch(err){this.message=err.message||String(err);this.render();return;}
         const source=this.proposals?.proposals?.find(x=>x.source_name===this.proposalEdit?.name&&x.kind===this.proposalEdit?.kind);
         const sourcePosition=source?.position_id||null;
-        const canPropagate=Boolean(sourcePosition&&f.booking_kind===this.proposalEdit.kind);
+        const canPropagate=Boolean(sourcePosition&&f.booking_kind===this.proposalEdit.kind&&f.booking_kind!=='saving_transfer');
         const proposal=this.proposalEdit;
         const modal=this.shadowRoot.getElementById('account-modal');
         if(!modal)return;
@@ -1060,7 +1142,7 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
           button.disabled=true;
           const updateTemplate=Boolean(modal.querySelector('#propagate-template')?.checked);
           try{
-            await this._hass.callWS({type:'finance_tracker/proposals',op:'decide',data:{action:'confirm',month:this.month,source_name:proposal.name,kind:proposal.kind,booked:f.booked,account_id:f.account_id,amount_cents:amount,description:f.description,category_id:f.category_id||null,booking_kind:f.booking_kind}});
+            await this._hass.callWS({type:'finance_tracker/proposals',op:'decide',data:{action:'confirm',month:this.month,source_name:proposal.name,kind:proposal.kind,booked:f.booked,account_id:f.account_id,to_account_id:f.to_id||null,amount_cents:amount,description:f.description,category_id:f.category_id||null,booking_kind:f.booking_kind}});
             let message='Ist-Buchung erfolgreich übernommen';
             if(canPropagate&&(chosen.length||updateTemplate)){
               try{const result=await this._hass.callWS({type:'finance_tracker/templates',op:'propagate',data:{from_month:this.month,position_id:sourcePosition,months:chosen,template:updateTemplate,amount_cents:proposal.kind==='expense'?-amount:amount,category_id:f.category_id||null,account_id:f.account_id}});message+=' · Entwürfe aktualisiert: '+(result.updated||[]).join(', ');}
@@ -1243,49 +1325,12 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
         const planSelect=this.shadowRoot.getElementById('quick-plan-position');
         const planHint=this.shadowRoot.getElementById('quick-plan-hint');
         const planBox=this.shadowRoot.getElementById('quick-plan-box');
-        let positionsMonth=null,positions=[],planGeneration=0,manuallySelected=false,categoryManual=false;
-        const hintDefault='Passende Positionen werden nach Kategorie, Konto und Beschreibung priorisiert. Auswahl vor dem Buchen prüfen.';
-        const updatePlanChoice=()=>{
-          const kind=k.value, selected=planSelect.value,category=cat.value,account=acct.value;
-          const descText=desc.value.trim().toLocaleLowerCase('de');
-          const candidates=positions.filter(p=>p.kind===(kind==='transfer'?'saving_transfer':kind));
-          const ranked=candidates.map(p=>{
-            const history=(p.links||[]).map(l=>this.ft22TextSimilarity(desc.value,l.description));
-            const historyScore=history.length?Math.max(...history):0;
-            const titleScore=this.ft22TextSimilarity(desc.value,p.name);
-            return {p,score:(category&&p.category_id===category?60:0)+(account&&p.account_id===account?25:0)+Math.round(historyScore*0.9)+Math.round(titleScore*0.45),historyScore};
-          }).sort((a,b)=>b.score-a.score||a.p.name.localeCompare(b.p.name,'de'));
-          planSelect.innerHTML='<option value="">Ohne Planbezug buchen</option>'+ranked.map(x=>`<option value="${this.esc(x.p.position_id)}">${x.score>=60?'★ ':''}${this.esc(x.p.name)} · offen ${this.money(x.p.remaining_cents)}</option>`).join('');
-          if(manuallySelected&&candidates.some(p=>p.position_id===selected)){planSelect.value=selected;}
-          else if(!manuallySelected&&ranked.length&&ranked[0].score>=60&&(!ranked[1]||ranked[0].score>ranked[1].score)){planSelect.value=ranked[0].p.position_id;}
-          else planSelect.value='';
-          const chosen=ranked.find(r=>r.p.position_id===planSelect.value)?.p;const title=this.shadowRoot.getElementById('quick-plan-title');if(title)title.textContent=chosen?chosen.name:'Ohne Planbezug buchen';const sub=this.shadowRoot.getElementById('quick-plan-subtitle');if(sub)sub.textContent=chosen?'Offen: '+this.money(chosen.remaining_cents):'Planposition auswählen';
-          planHint.textContent=!candidates.length?'Für diesen Buchungsmonat sind keine passenden Planpositionen vorhanden.':manuallySelected?'Manuell gewählte Planposition – die Auswahl wird nicht automatisch überschrieben.':planSelect.value?'Vorschlag aus Planmerkmalen und bereits zugeordneten Buchungen. Bitte prüfen.':ranked.length&&ranked[0].score>=60&&ranked[1]&&ranked[0].score===ranked[1].score?'Mehrere gleichwertige Planpositionen gefunden – bitte selbst auswählen.':hintDefault;
-        };
-        const loadQuickPlan=async()=>{
-          const transfer=k.value==='transfer',month=this.shadowRoot.getElementById('quick-date').value.slice(0,7);
-          planBox.hidden=false;planSelect.disabled=false;
-          if(month===positionsMonth){updatePlanChoice();return;}
-          const generation=++planGeneration;positionsMonth=month;positions=[];
-          planHint.textContent='Planpositionen werden geladen …';
-          try{
-            const result=month===this.month&&this.planActual?this.planActual:await this._hass.callWS({type:'finance_tracker/plan_actual',op:'list',data:{month}});
-            if(generation!==planGeneration)return;
-            positions=result?.positions||[];
-          }catch(error){if(generation!==planGeneration)return;planHint.textContent='Planpositionen nicht verfügbar: '+(error.message||String(error));}
-          manuallySelected=false;updatePlanChoice();
-        };
-        planSelect.addEventListener('change',()=>{manuallySelected=true;updatePlanChoice();});
-        cat.addEventListener('change',e=>{if(e.isTrusted||cat.dataset.userChosen==='1')categoryManual=true;});
-        this.shadowRoot.getElementById('quick-date').addEventListener('change',loadQuickPlan);
-        [cat,acct,desc].forEach(el=>el.addEventListener(el===desc?'input':'change',()=>{if(!planSelect.disabled)updatePlanChoice();}));
-        const sync=()=>{categoryManual=false;delete cat.dataset.userChosen;manuallySelected=false;const transfer=k.value==='transfer';cat.disabled=transfer;target.disabled=!transfer;this.shadowRoot.getElementById('quick-category-label').hidden=transfer;this.shadowRoot.getElementById('quick-to-label').hidden=!transfer;this.shadowRoot.getElementById('quick-from-label').querySelector('.account-field-label').textContent=transfer?'Von Konto':'Zahlungskonto';this.shadowRoot.getElementById('quick-save').textContent=transfer?'⇄ Umbuchung buchen':k.value==='income'?'+ Einnahme buchen':'✓ Ausgabe buchen';if(!transfer){cat.innerHTML='<option value="">Kategorie wählen</option>'+categorySelect(k.value);cat.value=this.suggestCategory(k.value,desc.value,categories,d.transactions)||'';cat.dispatchEvent(new Event('change',{bubbles:true}));}};
-        this.shadowRoot.querySelectorAll('[data-quick-kind]').forEach(b=>b.addEventListener('click',()=>{k.value=b.dataset.quickKind;this.shadowRoot.querySelectorAll('[data-quick-kind]').forEach(x=>x.classList.toggle('active',x===b));sync();loadQuickPlan();}));
-        loadQuickPlan();
+        const suggestions=this.bindQuickSuggestions(quick,categories,categorySelect);
+        const loadQuickPlan=suggestions.loadQuickPlan;
         quick.addEventListener('ft22-prefill-plan',async event=>{
           const p=(this.planActual?.positions||[]).find(x=>x.position_id===event.detail.position_id);
           if(!p)return;
-          categoryManual=false;delete cat.dataset.userChosen;manuallySelected=false;
+          suggestions.reset();
           const kind=p.kind==='saving_transfer'?'transfer':p.kind;
           const kindButton=this.shadowRoot.querySelector(`[data-quick-kind="${kind}"]`);
           kindButton?.click();
@@ -1303,11 +1348,11 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
           }
           if(kind==='transfer'&&p.to_account_id){const dest=this.shadowRoot.getElementById('quick-target');if(dest&&[...dest.options].some(x=>x.value===p.to_account_id)){dest.value=p.to_account_id;dest.dispatchEvent(new Event('change',{bubbles:true}));const account=accounts.find(x=>x.id===p.to_account_id);const title=this.shadowRoot.querySelector('[data-account-title="quick-target"]');const subtitle=this.shadowRoot.querySelector('[data-account-subtitle="quick-target"]');if(title)title.textContent=account?this.accountLabel(account):'Zielkonto auswählen';if(subtitle&&account)subtitle.textContent=this.owner(account)+' · '+this.bank(account);}}
           if(kind!=='transfer'&&p.category_id&&[...cat.options].some(x=>x.value===p.category_id)){
-            cat.value=p.category_id;cat.dispatchEvent(new Event('change',{bubbles:true}));
+            cat.value=p.category_id;cat.dataset.userChosen='1';cat.dispatchEvent(new Event('change',{bubbles:true}));
           }
           await loadQuickPlan();
           if([...planSelect.options].some(x=>x.value===p.position_id)){
-            planSelect.value=p.position_id;manuallySelected=true;
+            suggestions.choosePlan(p.position_id);
             const title=this.shadowRoot.getElementById('quick-plan-title');
             const subtitle=this.shadowRoot.getElementById('quick-plan-subtitle');
             if(title)title.textContent=p.name;
@@ -1322,7 +1367,6 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
           if(kind==='transfer'&&!p.account_id)note.textContent+=' Quell- und Zielkonto bitte auswählen.';
           if(kind==='transfer')note.textContent+=' Zielkonto bitte ausdrücklich prüfen.';
         });
-        desc.addEventListener('input' ,()=>{if(k.value!=='transfer'&&!categoryManual){const suggestion=this.suggestCategory(k.value,desc.value,categories,d.transactions);if(suggestion&&cat.value!==suggestion){cat.value=suggestion;cat.dispatchEvent(new Event('change',{bubbles:true}));}}});
         const amountInput=quick.querySelector('#quick-amount'),amountResult=quick.querySelector('#quick-amount-result');
         amountInput?.addEventListener('input',()=>{if(!amountResult)return;try{amountResult.textContent='Ergebnis: '+this.money(Math.abs(this.expressionCents(amountInput.value)));}catch(err){amountResult.textContent=amountInput.value?'Berechnung prüfen: '+err.message:'Rechnung eingeben – Ergebnis wird als Betrag gebucht';}});
         quick.addEventListener('submit',async e=>{e.preventDefault();const btn=this.shadowRoot.getElementById('quick-save');if(btn.disabled)return;btn.disabled=true;try{const f=Object.fromEntries(new FormData(quick));const cents=Math.abs(this.expressionCents(f.amount_eur));if(cents<=0)throw Error('Betrag muss größer als null sein');if(!f.account_id)throw Error('Zahlungskonto fehlt');const transfer=k.value==='transfer';if(transfer&&(!f.to_id||f.to_id===f.account_id))throw Error('Bitte ein anderes Zielkonto wählen');const payload={booked:f.booked,description:f.description.trim(),amount_cents:cents,amount_expression:f.amount_eur.trim()};if(!payload.description)throw Error('Beschreibung fehlt');if(payload.booked.slice(0,7)!==this.month&&!await window.FTDialog.confirm('Neue Buchung','Das Buchungsdatum liegt außerhalb des ausgewählten Monats. Trotzdem in '+payload.booked.slice(0,7)+' buchen?'))return;if(transfer){payload.from_id=f.account_id;payload.to_id=f.to_id;}else{payload.account_id=f.account_id;payload.kind=k.value;payload.category_id=f.category_id||null;}
@@ -1333,7 +1377,7 @@ button.ft-pencil,button.ft-trash{box-sizing:border-box!important;display:inline-
           if(asTemplate){
             const saved=await this._hass.callWS({type:'finance_tracker/templates',op:'save',data:{name:payload.description,kind:transfer?'saving_transfer':payload.kind,amount_cents:payload.kind==='income'?cents:-cents,category_id:transfer?null:payload.category_id,account_id:transfer?payload.from_id:payload.account_id,to_account_id:transfer?payload.to_id:null,months}});
           }
-          this.preference('account',f.account_id);if(transfer)this.preference('transfer_target',f.to_id);else if(f.category_id)this.preference('category_'+k.value+'_'+payload.description.toLocaleLowerCase('de'),f.category_id);
+          this.preference('account',f.account_id);if(transfer)this.preference('transfer_target',f.to_id);
           this.message='Buchung erfolgreich gespeichert';
           const planPosition=quick.querySelector('#quick-plan-position')?.value||'';
           if(planPosition&&(savedBooking?.id||savedBooking?.from_transaction_id)){

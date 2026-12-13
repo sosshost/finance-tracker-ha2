@@ -6,7 +6,7 @@ from tempfile import NamedTemporaryFile
 from threading import RLock
 from homeassistant.exceptions import HomeAssistantError
 
-DEFAULTS = {'posted': True, 'blocked': True}
+DEFAULTS = {'posted': True, 'blocked': True, 'liquidity': True}
 _LOCK = RLock()
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,9 +21,9 @@ def read(hass):
             data = json.loads(_path(hass).read_text(encoding='utf-8'))
         except FileNotFoundError:
             return DEFAULTS.copy()
-        if not isinstance(data, dict) or any(type(data.get(k)) is not bool for k in DEFAULTS):
+        if not isinstance(data, dict) or any(type(data.get(k)) is not bool for k in ('posted','blocked')) or ('liquidity' in data and type(data['liquidity']) is not bool):
             raise HomeAssistantError('Ungültige Benachrichtigungseinstellungen')
-        return {k: data[k] for k in DEFAULTS}
+        return {k: data.get(k, default) for k, default in DEFAULTS.items()}
 
 
 def enabled(hass, status):

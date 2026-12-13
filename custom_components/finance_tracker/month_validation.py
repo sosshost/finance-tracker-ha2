@@ -72,6 +72,7 @@ def validate_month_report(hass, month, connection=None):
         for t in transactions:
             if t['kind']=='transfer' and not t['transfer_id']:
                 emit('UB-01','error','Umbuchung ohne Paar-ID',transaction_id=t['id'])
+        interest_ids={r[0] for r in db.execute('SELECT transaction_id FROM ft_interest_credits')} if _exists(db,'ft_interest_credits') else set()
         if _exists(db,'ft4_plan_actual_links'):
             links=[dict(r) for r in db.execute('SELECT * FROM ft4_plan_actual_links WHERE month=? OR transaction_id IN (SELECT id FROM ft_transactions WHERE booked>=? AND booked<?)',(month,first.isoformat(),end.isoformat()))]
             totals=defaultdict(int)
@@ -96,7 +97,12 @@ def validate_month_report(hass, month, connection=None):
                 if t['kind'] in ('income','expense') or (t['kind']=='transfer' and t['amount_cents']<0):
                     remainder=max(0,abs(t['amount_cents'])-totals[t['id']])
                     if remainder:
-                        emit('PI-01','warning','Buchung nicht vollständig einer Planposition zugeordnet',transaction_id=t['id'],amount_cents=remainder)
+                        message = 'Buchung teilweise einer Planposition zugeordnet' if totals[t['id']] else 'Ungeplante Buchung – Planzuordnung bei Bedarf prüfen'
+                        if t['kind']=='transfer' and not totals[t['id']]:
+                            message = 'Ungeplante Umbuchung – keine Planzuordnung erforderlich, sofern beabsichtigt'
+                        elif t['id'] in interest_ids:
+                            message = 'Zinsgutschrift ohne vollständige Planzuordnung – bei Bedarf zuordnen'
+                        emit('PI-01','warning',message,transaction_id=t['id'],amount_cents=remainder)
         else:
             emit('PI-01','warning','Plan-Ist-Zuordnungen sind noch nicht eingerichtet')
         closings={r['account_id']:dict(r) for r in db.execute('SELECT * FROM ft_closings WHERE month=?',(month,))}
@@ -140,7 +146,7 @@ def validate_month_report(hass, month, connection=None):
               'movement_cents':movement,'calculated_cents':balance,
               'confirmed_cents':actual,'difference_cents':diff,
               'tolerance_cents':int(closing['tolerance_cents']) if closing and closing_tolerance else (0 if closing else tol),
-              'status':status,'closed_at':closing['closed'] if closing else None})
+              'difference_kind':'depot_valuation_unverified' if meta.get('account_type')=='Depot' else 'account_reconciliation', 'status':status,'closed_at':closing['closed'] if closing else None})
         # Resolve user-facing references within the same read-only snapshot.
         names={r['id']:r['name'] for r in db.execute('SELECT id,name FROM ft_categories')} if _exists(db,'ft_categories') else {}
         account_lookup={a['id']:a for a in accounts}
@@ -194,7 +200,7 @@ def validate_month_report(hass, month, connection=None):
         owner_reports=owner_summaries(account_results, transactions, findings, db)
         counts={s:sum(f['severity']==s for f in findings) for s in ('error','warning','not_checkable')}
         ready=counts['error']==0 and counts['not_checkable']==0
-        return {'validation_revision':'4.4.0','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+        return {'validation_revision':'4.4.1','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
 
 
 def owner_summaries(accounts, transactions, findings, db):

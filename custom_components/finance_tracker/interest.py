@@ -450,7 +450,12 @@ def _report(db, year, today, *, forecast=True):
     if year < today.year:
         first = start
     accounts = {r["id"]: dict(r) for r in db.execute("SELECT * FROM ft_accounts")}
+    # Replay from account opening so overdue, unconfirmed credits also compound
+    # across year boundaries. Confirmed month-end balances remain authoritative.
     settings = {r[0]: _settings(db, r[0]) for r in db.execute("SELECT account_id FROM ft_interest_accounts")}
+    openings = [date.fromisoformat(accounts[aid]["opening_date"])
+                for aid, setting in settings.items() if setting["enabled"]]
+    first = min([first, *openings])
     meta = {r["account_id"]: dict(r) for r in db.execute("SELECT * FROM ft_account_meta")} if "ft_account_meta" in tables else {}
     credits = _booked_credits(db, first.isoformat(), end.isoformat())
     inputs = _account_inputs(db, accounts, settings, credits, first, end, today) if any(
@@ -551,8 +556,8 @@ def _report(db, year, today, *, forecast=True):
             "balance_cents": held, "balance_date": snapshot.isoformat(), "rate": active_rate, "months": by_month,
             "settlements": due, "bookings": selected_credits, **totals,
             "accrued_cents": by_month.get(snapshot_month, {}).get("accrued_cents", 0),
-            "planned_cents": totals["booked_cents"] + totals["planned_credit_cents"],
-            "independent_cents": totals["booked_cents"] + totals["independent_credit_cents"],
+            "planned_cents": totals["booked_cents"] + totals["due_cents"] + totals["planned_credit_cents"],
+            "independent_cents": totals["booked_cents"] + totals["due_cents"] + totals["independent_credit_cents"],
             "next": min(upcoming, default=None), "next_independent": min(upcoming_independent, default=None),
             "historical_gap": any(v["historical_gap"] for v in by_month.values()) or (
                 bool(ast and account["opening_date"] > start.isoformat())
@@ -654,11 +659,13 @@ def proposals(hass, month, today=None):
             return {"open": [], "confirmed": []}
         report = _report(db, year, today, forecast=False)
         history = [b for a in report["accounts"] for b in a["bookings"] if b["booked"][:7] == month]
-        return {"open": _proposal_groups(db, report, month), "confirmed": history}
+        return {"open": _proposal_groups(db, report, month) if today >= month_end(date.fromisoformat(month + "-01")) else [], "confirmed": history}
 
 
 def _confirm(db, ledger, data, today):
     month = validate_month(data.get("month"))
+    if today < month_end(date.fromisoformat(month + "-01")):
+        raise HomeAssistantError("Zinsen können frühestens am Monatsletzten im Monatsabschluss bestätigt werden")
     if not 1900 <= int(month[:4]) <= today.year:
         raise HomeAssistantError("Zinsgutschrift liegt außerhalb des unterstützten Zeitraums")
     proposal = next((p for p in _proposal_groups(db, _report(db, int(month[:4]), today, forecast=False), month,
@@ -765,6 +772,8 @@ def planning_income(hass, month, today=None):
 def action(hass, op, data, actor=None, today=None):
     today = today or today_for(hass)
     ledger = Ledger(hass, actor)
+    if op == "closing_review":
+        return proposals(hass, data.get("month"), today)
     if op == "confirm":
         with ledger._operation("interest_confirm", data) as db:
             return _confirm(db, ledger, data, today)

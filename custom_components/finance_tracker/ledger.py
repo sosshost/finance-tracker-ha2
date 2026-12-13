@@ -936,7 +936,7 @@ class Ledger:
                                                'kind': kind, 'amount_cents': signed, 'description': description}})
                 return {'updated': True}
             if op == 'closing_history':
-                return [dict(r) for r in db.execute('SELECT * FROM ft_closing_history WHERE month=? ORDER BY created DESC,rowid DESC',(validate_month(data.get('month')),))]
+                return [{**dict(r), 'actor_name': data.get('_actor_names', {}).get(r['actor'])} for r in db.execute('SELECT * FROM ft_closing_history WHERE month=? ORDER BY created DESC,rowid DESC',(validate_month(data.get('month')),))]
             if op == 'save_closing_draft':
                 month=validate_month(data.get('month'));aid=str(data.get('account_id',''));actual=int(data['actual_cents'])
                 account=self._account(db,aid)

@@ -25,6 +25,8 @@ from .const import DOMAIN, LEDGER_KEY, RUNTIME_READY_KEY
 from .design_settings import DesignPreferences
 from .frontend import async_register_frontend, async_unregister_frontend
 from .notification_settings import action as notification_action
+from .liquidity import preview as liquidity_preview, async_check as async_check_liquidity
+from .booking_suggestions import suggest as suggest_booking
 from .direct_debit import action as debit_action, run as run_debits, reconcile_current_month
 from homeassistant.helpers.event import async_track_time_change
 from .ledger import Ledger
@@ -401,7 +403,7 @@ def _register_ledger(hass: HomeAssistant) -> None:
 
 
 def _register_interest(hass: HomeAssistant) -> None:
-    reads = ("report", "settings", "mapping", "closing")
+    reads = ("report", "settings", "mapping", "closing", "closing_review")
     writes = ("save_settings", "save_mapping", "save_tax", "delete_tax", "confirm")
 
     @websocket_api.websocket_command(
@@ -451,11 +453,29 @@ def _register_design(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, command)
 
 
+def _register_liquidity(hass: HomeAssistant) -> None:
+    @websocket_api.websocket_command({vol.Required("type"): "finance_tracker/liquidity"})
+    @websocket_api.async_response
+    async def command(hass, connection, msg):
+        await _run_worker(hass, connection, msg, "liquidity", "Kontovorschau nicht verfügbar", liquidity_preview, hass)
+    websocket_api.async_register_command(hass, command)
+
+
+def _register_booking_suggestions(hass: HomeAssistant) -> None:
+    @websocket_api.websocket_command({vol.Required("type"): "finance_tracker/booking_suggestions", vol.Optional("data", default={}): dict})
+    @websocket_api.async_response
+    async def command(hass, connection, msg):
+        await _run_worker(hass, connection, msg, "booking_suggestions", "Buchungsvorschläge nicht verfügbar", suggest_booking, hass, msg["data"])
+    websocket_api.async_register_command(hass, command)
+
+
 def _register_runtime_interfaces(hass: HomeAssistant) -> None:
     """Install every websocket endpoint exactly once for this HA process."""
     _register_category_summary(hass)
     _register_direct_debit(hass)
     _register_notifications(hass)
+    _register_liquidity(hass)
+    _register_booking_suggestions(hass)
     _register_category_admin(hass)
     _register_account_meta(hass)
     _register_proposals(hass)
@@ -492,6 +512,17 @@ async def _ensure_runtime(hass: HomeAssistant) -> None:
         runtime["debit_scheduler"] = async_track_time_change(hass, check_debits, hour=7, minute=5, second=0)
         hass.async_create_task(check_debits(None))
 
+    if not runtime.get("liquidity_scheduler"):
+        async def check_liquidity(_now):
+            await async_check_liquidity(hass, _now)
+        runtime["liquidity_scheduler"] = async_track_time_change(hass, check_liquidity, hour=list(range(8,21)), minute=10, second=0)
+        # Entry setup may precede the script integration during HA startup.
+        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        if hass.is_running:
+            hass.async_create_task(check_liquidity(None))
+        else:
+            runtime["liquidity_start_listener"] = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, check_liquidity)
+
     await async_register_frontend(hass)
 
 
@@ -509,10 +540,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Detach the visible panel; runtime data is rebuilt on the next HA restart."""
+    runtime = hass.data.get(DOMAIN, {})
+    for key in ("liquidity_scheduler", "liquidity_start_listener"):
+        cancel = runtime.pop(key, None)
+        if cancel:
+            cancel()
     async_unregister_frontend(hass)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove UI registration without deleting the household finance database."""
+    runtime = hass.data.get(DOMAIN, {})
+    for key in ("liquidity_scheduler", "liquidity_start_listener"):
+        cancel = runtime.pop(key, None)
+        if cancel:
+            cancel()
     async_unregister_frontend(hass)

@@ -1,4 +1,4 @@
-# Dashboard-Einrichtung – Finance Tracker 4.4.0
+# Dashboard-Einrichtung – Finance Tracker 4.4.1
 
 1. Integration vollständig installieren und HA neu starten. Bei Neuinstallation Integration unter Einstellungen / Geräte & Dienste hinzufügen.
 2. Als HA-Administrator einmal das bisherige Sidebar-Panel „Finance“ oder das native Dashboard öffnen. Im Storage-Modus werden die JavaScript-Ressource und, falls der Standardpfad frei ist, das Dashboard „Finanzen“ mit vier Ansichten automatisch eingerichtet.
@@ -9,7 +9,7 @@ Bestehende Dashboards werden nicht überschrieben; eine einzelne vorhandene Fina
 ## Manueller Fallback
 
 1. Integration über HACS aktualisieren oder vollständig unter `custom_components/finance_tracker` installieren. HA neu starten. Bei Neuinstallation die Integration unter Einstellungen / Geräte & Dienste hinzufügen.
-2. Einstellungen / Dashboards / Ressourcen (ggf. erweiterten Modus aktivieren): `/api/finance_tracker/ui/main.js?v=4_4_0_dev1` als JavaScript-Modul hinzufügen. Bestehenden Finance-Tracker-Ressourceneintrag aktualisieren, nicht duplizieren.
+2. Einstellungen / Dashboards / Ressourcen (ggf. erweiterten Modus aktivieren): `/api/finance_tracker/ui/main.js?v=4_4_1` als JavaScript-Modul hinzufügen. Bestehenden Finance-Tracker-Ressourceneintrag aktualisieren, nicht duplizieren.
 3. Neues leeres Dashboard „Finanzen“ mit URL `dashboard-finanzen` und Icon `mdi:cash-multiple` erstellen. Zugriff nach Bedarf konfigurieren.
 4. Dashboard bearbeiten, Rohkonfigurationseditor öffnen und den Inhalt der mitgelieferten `dashboard.yaml` übernehmen. Bei abweichendem Dashboard-Pfad alle `dashboard_path`-Werte entsprechend ändern.
 5. App bzw. Browser vollständig neu laden. Im Benutzerprofil bei Bedarf als Standard-Dashboard auswählen. Die erste Ansicht ist Monatsübersicht.

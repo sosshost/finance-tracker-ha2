@@ -96,7 +96,6 @@ def simulate(accounts, start, end, actual_through, future_movements=None, *, use
     The forecast uses the same accrual rules with model-specific future flows.
     A posted credit affects interest beginning on the next value date.
     """
-    forecast = future_movements is not None
     future_movements = future_movements or {}
     states = {
         a.account_id: Result(a.start_balance, next(
@@ -107,7 +106,7 @@ def simulate(accounts, start, end, actual_through, future_movements=None, *, use
     while day <= end:
         period = day.isoformat()[:7]
         projected = day > actual_through
-        projected_credits = defaultdict(int)
+        settlement_credits = defaultdict(int)
         for a in accounts:
             state = states[a.account_id]
             if day < a.opening:
@@ -161,6 +160,8 @@ def simulate(accounts, start, end, actual_through, future_movements=None, *, use
                     gross = cents(cumulative + segment.amount) - cents(cumulative)
                     cumulative += segment.amount
                     if not projected:
+                        if day >= a.target_opening:
+                            settlement_credits[a.target_account_id] += gross
                         if gross > 0 or segment.incomplete:
                             state.settled.append({
                                 "start": segment.start.isoformat(), "end": segment.end.isoformat(),
@@ -169,19 +170,22 @@ def simulate(accounts, start, end, actual_through, future_movements=None, *, use
                             })
                     elif a.forecast_enabled and day >= a.target_opening:
                         state.expected[day.isoformat()] += gross
-                        projected_credits[a.target_account_id] += gross
+                        settlement_credits[a.target_account_id] += gross
                 state.uncovered.clear()
                 if not projected:
                     state.outstanding[period] = state.outstanding.get(period, 0) + cents(cumulative)
                 state.month_total = state.period_total = Fraction(0)
             if not projected:
                 state.balance += a.actual_credits.get(day, 0)
-                if day in a.anchors:
-                    state.balance = a.anchors[day]
             state.accrued[period] = cents(state.month_total + state.period_total)
-        if forecast and projected:
-            for aid, gross in projected_credits.items():
-                if aid in states:
-                    states[aid].balance += gross
+        # Unconfirmed settlements are calculation-only capital, never ledger rows.
+        # Covered periods use actual net credits above instead of a second credit.
+        for aid, gross in settlement_credits.items():
+            if aid in states:
+                states[aid].balance += gross
+        if not projected:
+            for a in accounts:
+                if day in a.anchors:
+                    states[a.account_id].balance = a.anchors[day]
         day += DAY
     return states

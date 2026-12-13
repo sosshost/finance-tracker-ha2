@@ -217,6 +217,7 @@
 
   function review(panel, proposal, categories) {
     const categoryOptions = [{id:'',name:'Ohne Kategorie'}, ...categories.filter(c => c.kind === 'income' && !c.archived).map(c => ({id:c.id,name:c.name}))];
+    const reviewMonth = panel.month;
     const existing = existingTxOptions(panel, proposal);
     const rows = proposal.items.map((r,i) => {
       const fields = `
@@ -228,7 +229,7 @@
       return `<details class="ftir-day"><summary>${dateLabel(r.due)} · <strong>${money(r.gross_cents)}</strong>${r.incomplete?' · Datenlücke':''}</summary>
         <div class="ftir-fields"><label class="ftir-check"><input type="checkbox" name="use-${i}" ${r.gross_cents>0?'checked':''}> Gutschrift bestätigen</label>${fields}</div></details>`;
     }).join('');
-    const node = dialog(panel, proposal.daily ? 'Tägliche Zinsen bestätigen' : 'Zinsgutschrift bestätigen', `<form class="ftir-fields ftir-review">
+    const node = dialog(panel, proposal.daily ? 'Monatszinsen bestätigen' : 'Zinsgutschrift bestätigen', `<form class="ftir-fields ftir-review">
       <label>Buchungstitel<input name="title" required maxlength="240" value="${esc(proposal.title)}"></label>
       <div class="ftir-grid"><div><small>Zielkonto</small><div>${esc(proposal.target_name)}</div></div><div><small>Einnahmenkategorie</small>${picker('category','Einnahmenkategorie',categoryOptions,proposal.category_id||'')}</div></div>
       ${proposal.plan_position_id ? '<label class="ftir-check"><input type="checkbox" name="link_plan" checked> Mit freigegebener Einnahmenposition verknüpfen</label>' : ''}
@@ -269,7 +270,7 @@
       e.preventDefault();
       submit(node,e.submitter,async () => {
         await api(panel,'confirm',{
-          month:panel.month, account_id:proposal.account_id, key:proposal.key, title:value(form,'title'),
+          month:reviewMonth, account_id:proposal.account_id, key:proposal.key, title:value(form,'title'),
           category_id:value(form,'category') || null,
           link_plan:!proposal.plan_position_id || checked(form,'link_plan'), items:payload(),
         });
@@ -291,7 +292,7 @@
       batches.get(credit.batch_id).push(credit);
     }
     const posted = [...batches.values()].map(rows => `<details class="ftir-group"><summary><span>${esc(rows[0].description)} <small>· ${rows.length} ${rows.length===1?'Buchung':'Buchungen'}</small></span><strong class="ftir-money">${money(rows.reduce((n,r)=>n+r.net_cents,0))}</strong></summary><div>${rows.map(r => `<div class="ftir-line"><span><strong>${dateLabel(r.booked)}</strong><small>Brutto ${money(r.gross_cents)} · Netto ${money(r.net_cents)}</small></span><span class="ftir-actions">${pencil(`data-ftir-booked="${esc(r.transaction_id)}"`)}${plainButton('<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7"/></svg>',`data-ftir-void="${esc(r.transaction_id)}"`,'class="ft-trash" aria-label="Zinsbuchung stornieren" title="Zinsbuchung stornieren"')}</span></div>`).join('')}</div></details>`).join('');
-    return `<section class="panel ft-interest"><h2>Zinsgutschriften</h2>${open}${posted}</section>`;
+    return `<section class="panel ft-interest"><h2>Zinsgutschriften</h2><p class="muted">Bestätigung ab Monatsende. Offene Gutschriften werden unabhängig davon rechnerisch fortgeschrieben; tatsächliche Beträge und Steuerabzüge bitte mit dem Kontoauszug abgleichen.</p>${open}${posted}</section>`;
   }
 
   const closingDetails = a => !a ? '' : `<div class="detail ft-interest"><div class="col-title">Verzinsung · Bruttobeträge</div>${info([
@@ -318,8 +319,8 @@
       const rows = accounts.map(a => a.months[month]).filter(Boolean);
       const booked = rollup(rows,'booked_cents');
       actual += booked;
-      planned += booked + rollup(rows,'planned_credit_cents');
-      independent += booked + rollup(rows,'independent_credit_cents');
+      planned += booked + rollup(rows,'due_cents') + rollup(rows,'planned_credit_cents');
+      independent += booked + rollup(rows,'due_cents') + rollup(rows,'independent_credit_cents');
       out.push({month,actual,planned,independent});
     }
     return out;

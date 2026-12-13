@@ -213,7 +213,7 @@ def run(hass,today=None):
                 if active_links(db, month, pid):
                     continue
                 decision=db.execute('SELECT 1 FROM ft3_proposal_decisions WHERE month=? AND source_name=? AND kind=? AND status=?',
-                    (month,row['name'],kind,'skipped')).fetchone() if kind!='saving_transfer' else None
+                    (month,row['name'],kind,'skipped')).fetchone()
                 if decision:continue
                 _validate(db,kind,1,int(cfg['day']),1,cfg['account_id'],cfg['to_account_id'])
                 if pid.startswith('tpl:'):

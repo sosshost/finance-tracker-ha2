@@ -109,14 +109,17 @@ def read_planning(db_path,month=None):
    timeline_by_period.setdefault(item['period'],{})[item['kind']]=int(item.get('amount') or 0)
   historical_months=[]
   ledger_ready=all(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() for name in ('ft_accounts','ft_transactions','ft_closings'))
-  for period in sorted({p['period'] for p in periods if p['period']<current_month}):
+  comparison_periods={p['period'] for p in periods if p['period']<=current_month}
+  if ledger_ready:
+   comparison_periods.update(r[0] for r in db.execute('SELECT DISTINCT month FROM ft_closings WHERE month<=?',(current_month,)))
+  for period in sorted(comparison_periods):
    plan=timeline_by_period.get(period,{})
    use_closing=False
    income=int(plan.get('income') or 0);expense=int(plan.get('expense') or 0)
    if ledger_ready:
     end_day=(__import__('datetime').date.fromisoformat(period+'-01').replace(day=28)+__import__('datetime').timedelta(days=4))
     end_day=(end_day-__import__('datetime').timedelta(days=end_day.day)).isoformat()
-    account_ids=[r[0] for r in db.execute('SELECT id FROM ft_accounts WHERE opening_date<=?',(end_day,))]
+    account_ids=[r[0] for r in db.execute('SELECT id FROM ft_accounts WHERE opening_date<=? AND (active=1 OR id IN (SELECT account_id FROM ft_closings WHERE month=?))',(end_day,period))]
     closed_ids={r[0] for r in db.execute('SELECT account_id FROM ft_closings WHERE month=?',(period,))}
     use_closing=bool(account_ids) and all(aid in closed_ids for aid in account_ids)
     if use_closing:
