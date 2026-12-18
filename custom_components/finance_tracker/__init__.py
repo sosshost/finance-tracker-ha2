@@ -175,6 +175,9 @@ def _register_account_meta(hass: HomeAssistant) -> None:
     )
     @websocket_api.async_response
     async def account_meta_command(hass, connection, msg):
+        if msg['op'] == 'save' and ('monitor_enabled' in msg['data'] or 'monitor_threshold_cents' in msg['data']) and _read_only(connection.user):
+            connection.send_error(msg['id'], 'unauthorized', 'Schreibberechtigung erforderlich')
+            return
         await _run_worker(
             hass,
             connection,
@@ -360,6 +363,7 @@ def _register_ledger(hass: HomeAssistant) -> None:
         "close_month",
         "save_closing_draft",
         "confirm_closing",
+        "reopen_closing",
         "closing_history",
         "edit_transaction",
         "edit_transfer",
@@ -433,13 +437,17 @@ def _register_design(hass: HomeAssistant) -> None:
 
     @websocket_api.websocket_command({
         vol.Required("type"): "finance_tracker/design",
-        vol.Required("op"): vol.In(["get", "save"]),
+        vol.Required("op"): vol.In(["get", "save", "get_profile", "save_profile"]),
         vol.Optional("data"): dict,
     })
     @websocket_api.async_response
     async def command(hass, connection, msg):
         try:
-            if msg["op"] == "save":
+            if msg["op"] in ("get_profile", "save_profile"):
+                result = await preferences.profile(
+                    connection.user.id, save=msg["op"] == "save_profile", data=msg.get("data")
+                )
+            elif msg["op"] == "save":
                 result = await preferences.save(connection.user.id, msg.get("data"))
             else:
                 result = await preferences.get(connection.user.id)

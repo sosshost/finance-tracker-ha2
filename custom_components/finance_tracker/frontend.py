@@ -1,4 +1,4 @@
-"""Serve the Finance Tracker web modules and register the sidebar panel."""
+"""Serve the Finance Tracker frontend assets and register the sidebar panel."""
 
 from __future__ import annotations
 
@@ -29,11 +29,12 @@ _ASSET_FILES: tuple[tuple[str, str], ...] = (
     ("templates.js", "templates_ui.js"),
     ("closing.js", "closing_ui.js"),
     ("interest.js", "interest_ui.js"),
+    ("glass-background.webp", "glass-background.webp"),
 )
 
 
 class FinanceTrackerAssetView(HomeAssistantView):
-    """Return one JavaScript module from the integration's panel directory."""
+    """Return one frontend asset from the integration's panel directory."""
 
     requires_auth = False
 
@@ -56,13 +57,13 @@ class FinanceTrackerAssetView(HomeAssistantView):
             payload = payload.replace(b"__FT_MANIFEST_VERSION__", value.encode())
         return web.Response(
             body=payload,
-            content_type="text/javascript",
+            content_type="image/webp" if self._source.suffix == ".webp" else "text/javascript",
             headers={"Cache-Control": "no-store, max-age=0"},
         )
 
 
 async def _frontend_revision(hass: HomeAssistant, panel_dir: Path) -> str:
-    """Build a short content revision from every module used by the unified panel."""
+    """Build a short content revision from the frontend assets."""
 
     def calculate() -> str:
         digest = hashlib.sha256()

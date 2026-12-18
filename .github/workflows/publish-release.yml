@@ -4,11 +4,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'custom_components/finance_tracker/manifest.json'
       - '.github/workflows/publish-release.yml'
   workflow_dispatch:
     inputs:
       version:
-        description: "Approved stable version (e.g. 4.2.2)"
+        description: "Approved stable version (e.g. 4.5.0)"
         required: true
         type: string
 
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Finance Tracker v4.4.1'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Publish Finance Tracker v'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -35,22 +36,47 @@ jobs:
           node-version: "24"
       - name: Validate approved version
         env:
-          VERSION: ${{ inputs.version || '4.4.1' }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           python - <<'PY'
           import json, os, re
           from pathlib import Path
-          v = os.environ["VERSION"].strip().removeprefix("v")
+          v = json.loads(Path("custom_components/finance_tracker/manifest.json").read_text())["version"]
           assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v), "Stable version required"
-          assert json.loads(Path("custom_components/finance_tracker/manifest.json").read_text())["version"] == v, "Manifest mismatch"
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              assert os.environ["REQUESTED_VERSION"].strip().removeprefix("v") == v, "Manifest mismatch"
+          else:
+              assert os.environ["COMMIT_MESSAGE"].splitlines()[0] == f"Publish Finance Tracker v{v}", "Approval marker mismatch"
           assert Path("RELEASE_NOTES.md").is_file(), "Missing release notes"
           with open(os.environ["GITHUB_ENV"], "a") as f:
               print(f"RELEASE_VERSION={v}", file=f)
           PY
+      - name: Syntax and regression tests
+        run: |
+          set -euo pipefail
           python -m compileall -q custom_components/finance_tracker
           find custom_components/finance_tracker -name '*.js' -print0 | while IFS= read -r -d '' file; do
-            node --check "$file" || exit 1
+            node --check "$file"
           done
+          for file in custom_components/finance_tracker/tests/test_*.py; do python "$file"; done
+          for file in custom_components/finance_tracker/tests/*.cjs; do node --check "$file"; node "$file"; done
+      - name: Package complete integration
+        run: |
+          python - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          root = Path("custom_components/finance_tracker")
+          name = "finance_tracker_" + os.environ["RELEASE_VERSION"].replace(".", "_") + ".zip"
+          with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(root.rglob("*")):
+                  if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
+                      z.write(p, p.relative_to(root.parent))
+          with zipfile.ZipFile(name) as z:
+              assert z.testzip() is None
+              assert "finance_tracker/manifest.json" in z.namelist()
+          PY
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,4 +90,5 @@ jobs:
             echo "Tag already exists; refusing to overwrite"
             exit 1
           fi
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Finance Tracker v$VERSION" --notes-file RELEASE_NOTES.md --latest
+          ASSET="finance_tracker_${VERSION//./_}.zip"
+          gh release create "v$VERSION" "$ASSET" --target "$GITHUB_SHA" --title "Finance Tracker v$VERSION" --notes-file RELEASE_NOTES.md --latest

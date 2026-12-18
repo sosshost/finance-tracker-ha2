@@ -48,8 +48,11 @@ def forecast(db, today):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     accounts = {r['id']: dict(r) for r in db.execute('SELECT * FROM ft_accounts')}
     meta = {r['account_id']: dict(r) for r in db.execute('SELECT * FROM ft_account_meta')} if 'ft_account_meta' in tables else {}
-    giro = {aid for aid, a in accounts.items() if a['active'] and a['opening_date'] <= today.isoformat()
-            and meta.get(aid, {}).get('account_type') == 'Girokonto'}
+    def monitoring(aid):
+        m=meta.get(aid,{})
+        configured=m.get('monitor_enabled')
+        return bool(configured) if configured is not None else m.get('account_type')=='Girokonto'
+    giro = {aid for aid, a in accounts.items() if a['active'] and a['opening_date'] <= today.isoformat() and monitoring(aid)}
     movements = defaultdict(list)
     undated = defaultdict(list)
     unresolved = []
@@ -97,6 +100,8 @@ def forecast(db, today):
     rows=[]
     for aid in sorted(giro):
         a, m = accounts[aid], meta[aid]
+        threshold=m.get('monitor_threshold_cents')
+        threshold=THRESHOLD_CENTS if threshold is None else int(threshold)
         current = balance(db,a,today.isoformat())
         value=current; daily=[];first_breach=None;minimum=current
         flows=sorted(movements[aid],key=lambda x:(x['date'],x['amount_cents'],x['name'],x['id']))
@@ -105,17 +110,16 @@ def forecast(db, today):
             value+=sum(p['amount_cents'] for p in flows if p['date']==day)
             daily.append({'date':day,'balance_cents':value})
             minimum=min(minimum,value)
-            if first_breach is None and value<THRESHOLD_CENTS and value<current:
+            if first_breach is None and value<threshold and value<current:
                 first_breach={'date':day,'balance_cents':value}
         causing=[p for p in flows if first_breach and p['date']<=first_breach['date'] and p['amount_cents']<0]
         rows.append({'account_id':aid,'account_name':m.get('display_name') or a['name'],
                      'bank':m.get('bank') or '', 'owner':m.get('owner') or '',
-                     'current_cents':current,'minimum_cents':minimum,'end_cents':value,
+                     'threshold_cents':threshold,'current_cents':current,'minimum_cents':minimum,'end_cents':value,
                      'daily':daily,'movements':flows,'undated':undated[aid],
                      'risk':bool(first_breach and causing),'first_breach':first_breach,
                      'causing':causing})
-    return {'as_of':today.isoformat(),'through':end.isoformat(),'threshold_cents':THRESHOLD_CENTS,
-            'accounts':rows,'missing_plan_months':[m for m in months if m not in released],
+    return {'as_of':today.isoformat(),'through':end.isoformat(),'accounts':rows,'missing_plan_months':[m for m in months if m not in released],
             'unresolved':unresolved, 'source':'Finance Tracker – gebuchte Kontostände und freigegebene Planreste'}
 
 
@@ -139,7 +143,7 @@ def _day(value):
 
 def message(row, report):
     breach=row['first_breach']
-    title='Girokonto: unter 100 € erwartet'
+    title='Kontostand: unter '+_money(row['threshold_cents'])+' erwartet'
     identity=' · '.join(x for x in [row['owner'],row['bank'],row['account_name']] if x)
     short=[identity, f"FT-Stand {_money(row['current_cents'])} → {_money(breach['balance_cents'])} am {_day(breach['date'])}"]
     incoming=sum(p['amount_cents'] for p in row['movements'] if p['date']<=breach['date'] and p['amount_cents']>0)

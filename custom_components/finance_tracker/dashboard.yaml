@@ -16,6 +16,14 @@ views:
       - type: custom:finance-tracker-card
         view: planning
         dashboard_path: dashboard-finanzen
+  - title: Auswertungen
+    path: auswertungen
+    icon: mdi:chart-areaspline
+    type: panel
+    cards:
+      - type: custom:finance-tracker-card
+        view: analysis
+        dashboard_path: dashboard-finanzen
   - title: Stammdaten
     path: stammdaten
     icon: mdi:database
@@ -31,4 +39,12 @@ views:
     cards:
       - type: custom:finance-tracker-card
         view: closing
+        dashboard_path: dashboard-finanzen
+  - title: Design
+    path: design
+    icon: mdi:palette-outline
+    type: panel
+    cards:
+      - type: custom:finance-tracker-card
+        view: design
         dashboard_path: dashboard-finanzen

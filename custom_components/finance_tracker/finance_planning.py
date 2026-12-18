@@ -1,6 +1,8 @@
 """Read planning snapshots and non-destructive overlays."""
 import sqlite3
-from .closing_balance import differences
+from .closing_balance import differences, balance
+from datetime import date, timedelta
+import calendar
 from pathlib import Path
 KINDS=('income','expense','balance','saving_transfer','derived','household_aggregate','clearing','status')
 def category_trends(db, year, periods, historical, timeline):
@@ -44,6 +46,37 @@ def category_trends(db, year, periods, historical, timeline):
   result.append({'period':period,'source':source,'groups':[{'kind':k,'id':g,'name':n,'amount_cents':v} for (k,g,n),v in totals.items()]})
  return result
 
+def account_trends(db, selected):
+ """Read confirmed closing balances or booked balances, without forecasts or writes."""
+ tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+ if not {'ft_accounts','ft_transactions','ft_closings'} <= tables:
+  return {'accounts':[], 'periods':[]}
+ y=int(selected[:4]); end=y*12+11
+ today=date.today(); current=today.strftime('%Y-%m')
+ periods=[]
+ for n in range((y-2)*12,end+1):
+  period=f'{n//12:04d}-{n%12+1:02d}'
+  if period<=current: periods.append(period)
+ meta={r['account_id']:dict(r) for r in db.execute('SELECT * FROM ft_account_meta')} if 'ft_account_meta' in tables else {}
+ accounts=[]
+ for row in db.execute('SELECT * FROM ft_accounts ORDER BY name').fetchall():
+  a=dict(row); info=meta.get(a['id'],{})
+  last=db.execute('SELECT MAX(month) FROM ft_closings WHERE account_id=?',(a['id'],)).fetchone()[0]
+  points=[]
+  for period in periods:
+   yy,mm=map(int,period.split('-'))
+   lastday=f'{period}-{calendar.monthrange(yy,mm)[1]:02d}'
+   cutoff=min(lastday,today.isoformat())
+   if a['opening_date']>cutoff or (not a['active'] and (not last or period>last)): continue
+   closed=db.execute('SELECT actual_cents FROM ft_closings WHERE account_id=? AND month=?',(a['id'],period)).fetchone()
+   if closed:
+    value=closed['actual_cents']; source='Abschluss'
+   else:
+    value=balance(db,a,cutoff); source='Buchungsstand' if period==current else 'Berechnet'
+   points.append({'period':period,'balance_cents':int(value),'source':source})
+  accounts.append({'id':a['id'],'name':info.get('display_name') or a['name'], 'owner':info.get('owner') or 'Nicht zugeordnet', 'bank':info.get('bank') or '', 'active':bool(a['active']), 'points':points})
+ return {'accounts':accounts,'periods':periods}
+
 def planning_rows(db, selected, tables):
   """Resolve the same imported positions, overlays and templates for all readers."""
   def exists(name): return name in tables
@@ -66,6 +99,40 @@ def planning_rows(db, selected, tables):
      rows.append({'position_id':'tpl:'+t['template_id'],'name':t['name'],'kind':t['kind'],'group_name':'Vorlagen','source_row':999999,'amount_cents':t['amount_cents'],'text_value':None,'value_type':'number','source_cell':'Planungsvorlage'})
    rows.sort(key=lambda x:(x['source_row'],x['name']))
   return rows
+
+def stock_forecast_inputs(db, periods, tables, today):
+ """Read signed future postings and outstanding explicitly allocated plan amounts."""
+ if not {'ft_accounts','ft_transactions','ft_closings'} <= tables:
+  return {}
+ current=today.strftime('%Y-%m'); cutoff=today.isoformat()
+ accounts=[dict(a) for a in db.execute('SELECT * FROM ft_accounts WHERE active=1 AND opening_date<=?',(cutoff,))]
+ if not accounts: return {}
+ base=sum((closed[0] if (closed:=db.execute('SELECT actual_cents FROM ft_closings WHERE account_id=? AND month=?',(a['id'],current)).fetchone()) else balance(db,a,cutoff)) for a in accounts)
+ result={}; known={p['period']:p['status'] for p in periods}
+ for n in range(24):
+  y,m=divmod(today.year*12+today.month-1+n,12); month=f'{y:04d}-{m+1:02d}'
+  if month not in known: break
+  if month==current and all(db.execute('SELECT 1 FROM ft_closings WHERE account_id=? AND month=?',(a['id'],month)).fetchone() for a in accounts):
+   base=sum(db.execute('SELECT actual_cents FROM ft_closings WHERE account_id=? AND month=?',(a['id'],month)).fetchone()[0] for a in accounts)
+   continue
+  rows=planning_rows(db,month,tables)
+  if not any(r['kind'] in ('income','expense') and r['amount_cents'] is not None for r in rows): break
+  linked=dict(db.execute("SELECT l.position_id,SUM(l.amount_cents) FROM ft4_plan_actual_links l JOIN ft_transactions t ON t.id=l.transaction_id WHERE l.month=? AND t.voided=0 GROUP BY l.position_id",(month,))) if 'ft4_plan_actual_links' in tables else {}
+  skipped={(r[0],r[1]) for r in db.execute("SELECT source_name,kind FROM ft3_proposal_decisions WHERE month=? AND status='skipped'",(month,))} if 'ft3_proposal_decisions' in tables else set()
+  mapped={r[0] for r in db.execute('SELECT p.position_id FROM ft_interest_plan p JOIN ft_interest_accounts a ON a.account_id=p.account_id WHERE p.month=? AND a.enabled=1',(month,))} if {'ft_interest_plan','ft_interest_accounts'} <= tables and known[month]=='released' else set()
+  income=expense=mapped_remaining=0
+  for r in rows:
+   kind=r['kind']; actual=linked.get(r['position_id'],0)
+   if kind not in ('income','expense') or r['amount_cents'] is None or (not actual and (r['name'],kind) in skipped): continue
+   remaining=max(0,abs(r['amount_cents'])-actual)
+   if kind=='income':
+    income+=remaining
+    if r['position_id'] in mapped: mapped_remaining+=remaining
+   else: expense-=remaining
+  posted=db.execute("SELECT COALESCE(SUM(t.amount_cents),0) FROM ft_transactions t JOIN ft_accounts a ON a.id=t.account_id WHERE t.voided=0 AND t.booked>? AND substr(t.booked,1,7)=? AND t.kind IN ('income','expense') AND a.active=1",(cutoff,month)).fetchone()[0]
+  posted+=db.execute("SELECT COALESCE(SUM(opening_cents),0) FROM ft_accounts WHERE active=1 AND opening_date>? AND substr(opening_date,1,7)=?",(cutoff,month)).fetchone()[0]
+  result[month]={'income':income,'expense':expense,'posted':posted,'mapped_remaining':mapped_remaining,'count':len(accounts),'status':known[month]}
+ return {'base':base,'months':result,'as_of':cutoff}
 
 def read_planning(db_path,month=None):
  path=Path(db_path)
@@ -138,4 +205,4 @@ def read_planning(db_path,month=None):
     required={r[0] for r in db.execute('SELECT id FROM ft_accounts WHERE opening_date<=? AND active=1',(period+'-31',))}
     confirmed={r[0] for r in db.execute('SELECT account_id FROM ft_closings WHERE month=?',(period,))}
     if not required.issubset(confirmed): del closing_differences[period]
-  return {'category_trends':category_trends(db,selected[:4],periods,historical_months,timeline),'closing_differences':closing_differences,'month':selected,'periods':periods,'released_plan_months':released_plan_months,'rows':rows,'balances':balances,'timeline':timeline,'historical_months':historical_months,'totals_cents':totals,'source':'Excel-Monatsplanung','note':'Keine Einzelbuchungen. Summen je Typ ohne abgeleitete Kontrollwerte; Kontostände sind Bestandsgrößen und nicht zu addieren.'}
+  return {'stock_forecast_inputs':stock_forecast_inputs(db,periods,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")},date.today()),'account_trends':account_trends(db,selected),'category_trends':category_trends(db,selected[:4],periods,historical_months,timeline),'closing_differences':closing_differences,'month':selected,'periods':periods,'released_plan_months':released_plan_months,'rows':rows,'balances':balances,'timeline':timeline,'historical_months':historical_months,'totals_cents':totals,'source':'Excel-Monatsplanung','note':'Keine Einzelbuchungen. Summen je Typ ohne abgeleitete Kontrollwerte; Kontostände sind Bestandsgrößen und nicht zu addieren.'}

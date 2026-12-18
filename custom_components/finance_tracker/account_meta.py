@@ -56,6 +56,11 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
             "ALTER TABLE ft_account_meta ADD COLUMN tolerance_cents INTEGER NOT NULL DEFAULT 0"
         )
 
+    if "monitor_enabled" not in columns:
+        db.execute("ALTER TABLE ft_account_meta ADD COLUMN monitor_enabled INTEGER")
+    if "monitor_threshold_cents" not in columns:
+        db.execute("ALTER TABLE ft_account_meta ADD COLUMN monitor_threshold_cents INTEGER")
+
     db.execute("""CREATE TABLE IF NOT EXISTS ft5_debit_account_settings(
        account_id TEXT PRIMARY KEY REFERENCES ft_accounts(id),
        automatic INTEGER NOT NULL DEFAULT 0 CHECK(automatic IN (0,1)))""")
@@ -148,12 +153,15 @@ def action(hass, op, data):
             accounts = [
                 dict(row)
                 for row in db.execute(
-                    """SELECT account_id,display_name,owner,account_type,bank,favorite,tolerance_cents
-                       FROM ft_account_meta"""
+                    """SELECT * FROM ft_account_meta"""
                 )
             ]
             enabled={r['account_id']:bool(r['automatic']) for r in db.execute('SELECT account_id,automatic FROM ft5_debit_account_settings')}
-            for a in accounts:a['automatic_debit']=enabled.get(a['account_id'],False)
+            for a in accounts:
+                a['automatic_debit']=enabled.get(a['account_id'],False)
+                configured=a.get('monitor_enabled')
+                a['monitor_enabled']=bool(configured) if configured is not None else a.get('account_type')=='Girokonto'
+                a['monitor_threshold_cents']=a.get('monitor_threshold_cents') if a.get('monitor_threshold_cents') is not None else 10000
             return {"accounts": accounts, "owners": owners}
 
         if op == "owner_add":
@@ -271,6 +279,12 @@ def action(hass, op, data):
                 _now(),
             ),
         )
+        if 'monitor_enabled' in data or 'monitor_threshold_cents' in data:
+            enabled_monitor=data.get('monitor_enabled')
+            threshold=data.get('monitor_threshold_cents')
+            if type(enabled_monitor) is not bool or type(threshold) is not int or not -100000000<=threshold<=100000000:
+                raise HomeAssistantError('Kontowarnung: Aktivierung und gültigen Grenzwert angeben')
+            db.execute('UPDATE ft_account_meta SET monitor_enabled=?,monitor_threshold_cents=? WHERE account_id=?', (int(enabled_monitor),threshold,aid))
         if 'automatic_debit' in data:
             enabled=data['automatic_debit']
             if type(enabled) is not bool:raise HomeAssistantError('Kontofreigabe muss Ja/Nein sein')

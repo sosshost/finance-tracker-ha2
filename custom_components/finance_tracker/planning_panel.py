@@ -24,6 +24,25 @@ def _read_with_forecast(hass, month=None):
         except (OSError, ValueError, ArithmeticError, sqlite3.Error):
             _LOGGER.exception("Finance Tracker interest forecast failed")
             data["interest_income_error"] = True
+    inputs = data.pop("stock_forecast_inputs", {})
+    forecast = {}
+    if inputs:
+        interest_by_month = {}
+        interest_failed = False
+        for year in sorted({m[:4] for m in inputs["months"]}):
+            try:
+                interest_by_month.update(planning_income(hass, year + "-01"))
+            except (OSError, ValueError, ArithmeticError, sqlite3.Error):
+                interest_failed = True
+                _LOGGER.exception("Finance Tracker stock forecast interest failed")
+        value = inputs["base"]
+        for period, row in inputs["months"].items():
+            interest = interest_by_month.get(period)
+            adjustment = (interest["expected_cents"] - row["mapped_remaining"]) if interest is not None else 0
+            value += row["income"] + row["expense"] + row["posted"] + adjustment
+            forecast[period] = {**row, "value": value, "interest_adjustment": adjustment,
+                                "interest_failed": interest_failed, "as_of": inputs["as_of"]}
+    data["stock_forecast"] = forecast
     return data
 
 

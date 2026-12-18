@@ -163,7 +163,7 @@ class Ledger:
         db=self._db()
         try:
             with db:
-                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','confirm_closing','interest_confirm'}
+                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','confirm_closing','reopen_closing','interest_confirm'}
                 track=op in mutations
                 if track or op in ('delete_account','archive_account','reactivate_account'): db.execute('BEGIN IMMEDIATE')
                 before=differences(db) if track else {}
@@ -177,7 +177,7 @@ class Ledger:
                         if old != new:
                             db.execute('UPDATE ft_closings SET calculated_cents=?,difference_cents=? WHERE month=? AND account_id=?',(new['calculated'],new['actual']-new['calculated'],*key))
                         if old is not None and (old!=new or any(key[0] in str(e) and key[1] in str(e) for e in events)):
-                            db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''),op,json.dumps({'account_id':key[1],'before':old,'after':new,'events':events},ensure_ascii=False)))
+                            db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''),'closing_reference_changed' if op=='reopen_closing' else op,json.dumps({'account_id':key[1],'before':old,'after':new,'events':events},ensure_ascii=False)))
                         elif old is None:
                             db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''), 'initial_close',json.dumps({'account_id':key[1],'before':new,'after':new,'events':events},ensure_ascii=False)))
         finally:
@@ -240,6 +240,8 @@ class Ledger:
             raise HomeAssistantError('Zuordnungssumme überschreitet den Buchungsbetrag.')
 
     def execute(self, op, data):
+        if op == 'reopen_closing' and self.read_only:
+            raise HomeAssistantError('Schreibberechtigung zum Aufheben des Monatsabschlusses erforderlich')
         with self._operation(op,data) as db:
             if op == 'overview':
                 accounts = [dict(r) for r in db.execute('SELECT * FROM ft_accounts ORDER BY name')]
@@ -464,7 +466,7 @@ class Ledger:
                     'add_transaction':'Buchung angelegt','transfer':'Umbuchung angelegt',
                     'edit_transaction':'Buchung geändert','edit_transfer':'Umbuchung geändert',
                     'void_transaction':'Buchung storniert','post_recurring':'Wiederkehrende Buchung gebucht',
-                    'close_month':'Monatsabschluss','set_budget':'Budget geändert',
+                    'close_month':'Monatsabschluss','reopen_closing':'Monatsabschluss aufgehoben','set_budget':'Budget geändert',
                     'proposal_confirm':'Planungsvorschlag gebucht','proposal_skip':'Planungsvorschlag entfällt',
                     'proposal_reopen':'Planungsvorschlag wieder geöffnet',
                     'plan_actual_assign':'Plan-Ist-Zuordnung erstellt',
@@ -937,6 +939,9 @@ class Ledger:
                 return {'updated': True}
             if op == 'closing_history':
                 return [{**dict(r), 'actor_name': data.get('_actor_names', {}).get(r['actor'])} for r in db.execute('SELECT * FROM ft_closing_history WHERE month=? ORDER BY created DESC,rowid DESC',(validate_month(data.get('month')),))]
+            if op == 'reopen_closing':
+                from .closing_reopen import reopen_closing
+                return reopen_closing(self, db, data)
             if op == 'save_closing_draft':
                 month=validate_month(data.get('month'));aid=str(data.get('account_id',''));actual=int(data['actual_cents'])
                 account=self._account(db,aid)
@@ -945,7 +950,7 @@ class Ledger:
                 return {'saved':True}
             if op in ('confirm_closing','close_month'):
                 month=validate_month(data.get('month'))
-                accounts=[dict(r) for r in db.execute('SELECT * FROM ft_accounts WHERE opening_date<=? AND (active=1 OR id IN (SELECT account_id FROM ft_closings WHERE month=?))',(month+'-31',month))]
+                accounts=[dict(r) for r in db.execute('SELECT * FROM ft_accounts WHERE opening_date<=? AND (active=1 OR id IN (SELECT account_id FROM ft_closings WHERE month=?) OR id IN (SELECT account_id FROM ft_closing_drafts WHERE month=?))',(month+'-31',month,month))]
                 existing={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closings WHERE month=?',(month,))}
                 drafts={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closing_drafts WHERE month=?',(month,))}
                 if op=='close_month':

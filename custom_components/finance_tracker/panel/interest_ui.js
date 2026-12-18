@@ -38,12 +38,12 @@
     .ftir-grid>*{min-width:0}
     .ftir-kpi{margin:0!important;min-height:74px;display:grid;align-content:center;gap:4px}
     .ftir-kpi small{min-height:2.4em;line-height:1.2}
-    .ftir-kpi strong,.ftir-money{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .ftir-kpi strong,.ftir-money{min-width:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
     .ftir-kpi strong{font-size:clamp(13px,2.5vw,20px);white-space:normal;overflow-wrap:anywhere}
     .ft-interest .panel{margin-bottom:12px}
     .ftir-group{border:1px solid var(--divider-color,#394657);border-radius:12px;margin:8px 0;min-width:0}
     .ftir-group>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;padding:8px 12px;cursor:pointer;overflow-wrap:anywhere;font-weight:650}
-    .ftir-group>summary::marker,.ftir-group>summary::-webkit-details-marker{display:none}
+    .ftir-tax-group>summary{display:grid;grid-template-columns:minmax(0,1fr) max-content 18px;gap:8px}.ftir-tax-group>summary>span{min-width:0}.ftir-tax-group>summary>.ftir-money{text-align:right}.ftir-group>summary::marker,.ftir-group>summary::-webkit-details-marker{display:none}
     .ftir-group>summary::after{content:'+';color:var(--primary-color,#4c9aff)}
     .ftir-group[open]>summary::after{content:'−'}
     .ftir-group>div{padding:0 10px 9px;min-width:0}
@@ -57,13 +57,17 @@
     .ftir-metrics dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     .ftir-line strong,.ftir-line small{display:block;overflow-wrap:anywhere}
     .ftir-planned{color:var(--primary-color,#62aaff)}
-    .ftir-independent{color:#d39749}
+    .ftir-independent{color:var(--ft-sem-warn)}
     .ftir-chart{max-width:760px;margin:8px auto}
     .ftir-chart svg{display:block;width:100%;height:auto;overflow:visible}
     .ftir-chart text{fill:var(--secondary-text-color,#9baaba);font-size:11px}
-    .ftir-chart line{stroke:var(--divider-color,#394657)}
-    .ftir-chart path{fill:none;stroke-width:2.4;vector-effect:non-scaling-stroke}
-    .ftir-legend{display:flex;gap:7px 16px;flex-wrap:wrap;font-size:12px}
+    .ftir-chart line{stroke:var(--ft-card-good);stroke-dasharray:3 4;stroke-opacity:.22;vector-effect:non-scaling-stroke}
+    .ftir-chart path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+    .ftir-legend{display:flex;gap:7px 16px;flex-wrap:wrap;font-size:12px;margin:6px 0 12px}
+    .ftir-legend>span{display:flex;align-items:center;gap:6px}
+    .ftir-legend>span::before{content:"";width:20px;flex:none;border-top:2px solid currentColor}
+    .ftir-legend>span:nth-child(2)::before{border-top-style:dashed}
+    .ftir-legend>span:nth-child(3)::before{border-top-style:dotted}
     .ftir-table{width:100%;table-layout:fixed;border-collapse:collapse;font-variant-numeric:tabular-nums}
     .ftir-table :is(td,th){padding:6px 3px;border-bottom:1px solid var(--divider-color,#394657);text-align:right;overflow-wrap:anywhere}
     .ftir-table :is(td,th):first-child{text-align:left}
@@ -79,7 +83,7 @@
     .ftir-row>.ftir-trash{grid-column:3;justify-self:end}
     .ftir-taxes{grid-column:1/-1}
     dialog.ft-interest{box-sizing:border-box;width:min(calc(100vw - 28px),560px);max-width:100%;max-height:min(90dvh,760px);padding:0;overflow:auto;border-radius:16px;background:var(--card-background-color,#192637);color:var(--primary-text-color,#edf3fa);border:1px solid var(--divider-color,#415266);box-shadow:0 16px 70px #000b;overscroll-behavior:contain}
-    dialog.ft-interest::backdrop{background:rgba(2,8,20,.72)}
+    dialog.ft-interest::backdrop{background:rgb(3 12 23 / 62%)}
     .ftir-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:9px;position:sticky;top:0;padding:10px 14px;background:var(--card-background-color,#192637);border-bottom:1px solid var(--divider-color,#415266);z-index:2}
     .ftir-dialog-head h2{font-size:17px;line-height:1.3;margin:0;overflow-wrap:anywhere}
     .ftir-dialog-body{padding:13px 14px}
@@ -330,7 +334,7 @@
     const series = [
       {key:'actual',name:'Gebucht',color:'var(--success-color,#56bc9a)', points:rows.filter(r=>r.month<=asOf.slice(0,7))},
       {key:'planned',name:'Mit freigegebener Planung',color:'var(--primary-color,#62aaff)',dash:'7 5',points:rows},
-      {key:'independent',name:'Unabhängige Hochrechnung',color:'#d39749',dash:'2 4',points:rows},
+      {key:'independent',name:'Unabhängige Hochrechnung',color:'var(--ft-sem-warn)',dash:'2 4',points:rows},
     ];
     const max = Math.max(100,...rows.flatMap(p=>[p.actual,p.planned,p.independent]));
     const x = i => 45+i*27;
@@ -368,7 +372,7 @@
 
   function taxMarkup(groups, open) {
     return `<section class="panel"><div class="top"><h2 class="section-title">Freistellungsplanung</h2>${plainButton('+ Zuordnung','data-ftir-new-tax')}</div><p class="muted">Planungshilfe auf Basis der unabhängigen Hochrechnung und erfasster weiterer Kapitalerträge. Steuerliche Zuordnungen gelten für das gewählte Jahr.</p>
-      ${groups.map(g => `<details class="ftir-group" ${detailsTag('tax:',g.id||g.label,open)}><summary><span>${esc(g.label)}</span><strong class="ftir-money">${money(g.assigned_cents)}</strong></summary><div>
+      ${groups.map(g => `<details class="ftir-group ftir-tax-group" ${detailsTag('tax:',g.id||g.label,open)}><summary><span>${esc(g.label)}</span><strong class="ftir-money">${money(g.assigned_cents)}</strong></summary><div>
         <div class="ftir-line"><span><strong>${esc(g.owners.join(', '))}</strong></span>${pencil(g.id?`data-ftir-tax="${esc(g.id)}"`:`data-ftir-tax-owner="${esc(g.owners[0])}"`)}</div>
         ${info([['Sparer-Pauschbetrag',money(g.allowance_cents)],['Erwartete Kapitalerträge',money(g.projected_cents)],['Freistellungsaufträge gesamt',money(g.assigned_cents)],['Noch verteilbarer Betrag',money(g.unallocated_cents)],['Voraussichtlich verbleibender Freibetrag',money(g.remaining_cents)],['Voraussichtliche Überschreitung',money(g.excess_cents)]])}
         ${g.unallocated_cents<0 ? notice('Die erfassten Freistellungsaufträge liegen über dem hinterlegten Pauschbetrag.') : ''}
