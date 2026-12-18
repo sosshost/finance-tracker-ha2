@@ -1,6 +1,6 @@
 # Finance Tracker HA2.0
 
-Aktuelles Release: **4.5.0**.
+Aktuelles Release: **4.5.1**.
 
 Lokale Home-Assistant-Integration zur Haushaltsfinanzplanung, Buchungserfassung, Kontenverwaltung und zum Monatsabschluss.
 
@@ -10,7 +10,7 @@ Lokale Home-Assistant-Integration zur Haushaltsfinanzplanung, Buchungserfassung,
 
 ## Dashboard (ab 4.3.0)
 
-Optional kann der Finance Tracker als natives HA-Dashboard mit sechs Ansichten und persönlicher Startansicht verwendet werden. Siehe [Dashboard-Einrichtung](DASHBOARD_SETUP.md) und [Dashboard-Vorlage](dashboard.yaml). Die Einrichtung im Storage-Modus erfolgt beim ersten Öffnen durch einen Administrator automatisch. Das Sidebar-Panel bleibt verfügbar.
+Optional kann der Finance Tracker als natives HA-Dashboard mit sechs Ansichten und persönlicher Startansicht verwendet werden. Siehe [Dashboard-Einrichtung](DASHBOARD_SETUP.md) und [Dashboard-Vorlage](dashboard.yaml). Die Einrichtung im Storage-Modus erfolgt beim ersten Öffnen durch einen Administrator automatisch. Auch bei vorhandenen Dashboards werden fehlende Standardansichten Auswertungen und Design ergänzt, sofern die Pfade frei sind. Das Sidebar-Panel bleibt verfügbar.
 
 ## Persönliches Design ab 4.5.0
 

@@ -1,36 +1,23 @@
-# Finance Tracker 4.5.0
+# Finance Tracker 4.5.1
 
-Ausgangsbasis: 4.5.0-dev.30 (vom Entwickler auf der Hauptinstallation live freigegeben). Vorheriges öffentliches Release: 4.4.1.
-
-## Added
-- Hauptansichten Auswertungen und Design mit kontextbezogener Hilfe, persönlichen Designprofilen, Glas- und Studio-Look sowie separat einstellbaren Kachel- und Button-Schatten.
-- Monatsentwicklung mit zentraler Monatsauswahl, gestapelter Kontoentwicklung und Monatsbilanz inklusive separater Kontostandsachse und planbasierter Gesamtkontostandsprognose. Standardauswahl: laufender und vorheriger Monat.
-- Kontoinhaber-Auswertung mit Einnahmen/Ausgaben, gerichteten Umbuchungen und Dialog mit Einzelbuchungen.
-- Persönliche Startansicht je Benutzer und Browser per Favoritenstern; kontoindividuelle Überwachung und Push-Warngrenzen.
-- Monatsabschluss bewusst aufheben, bisherige Salden als Abgleichswerte behalten und nach Korrekturen erneut abschließen; atomare Transaktion und Protokollierung.
-
-## Changed
-- Einheitliche Header, Dialoge, Kacheln, Schaltflächen, Farben, Betragsausrichtung und mobile Darstellung.
-- Buchungschronik und Suche verwenden Konten-Anzeigenamen. Finanzplanung konzentriert sich auf Planung und Vorlage; Auswertungen bündeln Plan-Ist, Zinsen, Monatsentwicklung und Kontoinhaber.
-- Stabile Manifest-/Frontend-Version und Cache-Kennungen. Keine fachliche Änderung gegenüber dev.30.
+Ausgangsbasis: offizielles Release 4.5.0 und darauf aufbauender Fix 4.5.1-dev.1. Öffentliche Veröffentlichung auf ausdrücklichen Wunsch des Entwicklers; die endgültige Korrektur ist offline geprüft, Live-Bestätigung steht noch aus.
 
 ## Fixed
-- Vorzeichen der Ausgaben in der Monatsbilanz; fehlende Monate unterbrechen den Kontostandsgraphen.
-- Konsistente Filter, Kontengruppen, lesbare Umbuchungsbeträge, Favoritennavigation und Schließen-Schaltflächen.
+- Die eigenständige Ansicht Design wird bei bestehenden nativen Storage-Dashboards unabhängig von Auswertungen ergänzt. Fehlen beide, werden beide ergänzt. Keine Duplikate oder Überschreibung vorhandener Ansichten.
+- Neue Design-Ansichten übernehmen die Sichtbarkeit der Monatsübersicht (statt der möglicherweise administrativ eingeschränkten Stammdaten); bestehende individuelle Sichtbarkeiten bleiben unverändert.
+- Bei der Neuanlage wird das vollständige Dashboard mit sechs Ansichten gespeichert und anschließend über die HA-WebSocket-Schnittstelle zurückgelesen. Fehlende Standardansichten werden additiv nachgeholt; ein fehlgeschlagenes erstes Speichern wird innerhalb derselben Einrichtungssitzung erneut versucht, ohne fremde leere Dashboards zu überschreiben. Auch bei vorhandenen Dashboards wird die erfolgreiche Ergänzung nach dem Speichern verifiziert.
+- Berechtigung als HA-Administrator, Konfliktprüfung bei belegten/mehrfachen Pfaden, Prüfung auf nebenläufige Änderungen und Schutz bestehender Konfigurationen bleiben bestehen.
+
+## Changed
+- Manifest, Frontend-Build/Cache und Custom-Element-Kennungen auf 4.5.1 angehoben. Installationsdokumentation und Regressionstests erweitert. Fachliche Finanzlogik unverändert.
 
 ## Migration
-- Vor dem Update Finanzdaten sichern. Gegenüber dev.30 keine Schema- oder Datenmigration. Beim Wechsel von 4.4.1 werden bei Bedarf die optionalen Spalten `monitor_enabled` und `monitor_threshold_cents` in `ft_account_meta` automatisch ergänzt; bestehende Girokonten ohne individuelle Einstellung behalten ihre bisherige Schwelle. Keine manuelle Migration oder Neuinitialisierung.
-- Bereits bestätigte Monatsabschlüsse bleiben erhalten und werden nur durch eine ausdrücklich bestätigte Wiederöffnung verändert.
+- Keine Datenbankmigration. Nur additive Dashboard-Konfiguration; ausschließlich über authentifizierte HA-WebSocket-Aufrufe. Bestehende Daten, Plan-Ist-Zuordnung und Abschlüsse bleiben unverändert.
 
 ## Compatibility
-- Vollständige Integration aktualisieren (HACS oder ZIP), Home Assistant neu starten und App/Browser vollständig neu laden.
-- Kontowarnungen setzen die globale Freigabe und einen lokal konfigurierten Script-Adapter voraus; keine fest hinterlegten Empfänger. Bestehende Dashboards werden nicht überschrieben; falls Design oder Auswertungen fehlen, siehe DASHBOARD_SETUP.md.
+- Update über Marketplace/HACS oder vollständiges ZIP, danach HA neu starten und App/Browser vollständig neu laden. Als Administrator Finanzen öffnen; bei Bedarf Hilfe → Dashboard einrichten ausführen.
+- Bei YAML-Dashboards, bewusst ausgeblendeten Ansichten oder Konflikten manuelle Prüfung anhand DASHBOARD_SETUP.md. Das neu angelegte Dashboard bleibt standardmäßig zunächst Administratoren vorbehalten; die Freigabe erfolgt in HA wie bisher.
 
 ## Known limitations
-- Prognosen setzen explizite Plan-Ist-Zuordnungen und vorhandene Planmonate voraus; unzugeordnete Buchungen können zu Doppelzählung führen, fehlende Monate unterbrechen die Prognose. Berechnete Zinsen folgen dem bestehenden Modell; keine gesonderte Steuerprognose.
-- Historische Kontoinhaber-Auswertungen nutzen die aktuelle Inhaberzuordnung. Kein Bankabruf.
-- Dev.30 wurde vom Entwickler live freigegeben; installiertes HA-Element und gefiltertes Systemlog wurden abgeglichen. Der endgültig umbenannte Release-Build und ein Upgrade aus einer produktiven 4.4.1-Datenbank sind noch nicht unabhängig live geprüft.
+- Die konkrete Ursache des gemeldeten Fehlers bei einer vollständig frischen HA-Installation konnte ohne Zugriff auf diese Instanz nicht live reproduziert werden. Die Neuanlage und unvollständige Speicherung sind mit simulierten HA-WebSocket-Antworten getestet. HA selbst bietet keine atomare Compare-and-swap-Operation zwischen Lesen und Speichern, erkannte Konflikte werden erneut geprüft. Kein produktiver Installations-/Datenbanktest des endgültigen Builds.
 
-## Validation
-- Alle Python-Dateien kompiliert, alle JavaScript-Dateien auf Syntax geprüft; elf Python-Tests in getrennten Prozessen und vier JavaScript-Testsuiten erfolgreich. Die getrennten Python-Prozesse verhindern gegenseitige Beeinflussung der HA-Teststubs.
-- Veröffentlichung ausschließlich anonymisierter Quellen, synthetischer Tests und allgemeiner Dokumentation. Keine privaten Datenbanken, Buchungen oder installationsspezifischen Konfigurationen.

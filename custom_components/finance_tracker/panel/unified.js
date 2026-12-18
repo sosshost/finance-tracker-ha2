@@ -76,7 +76,7 @@
       '--ft-font':ftFonts[settings.font],'--ft-divider':d.line||(contrast(d.card)==='#000000'?'#87929e':'#758ba1'),
       '--ft-motif-opacity':high?'.17':contrast(d.subheader)==='#000000'?'.10':'.13',
       '--ft-surface-blur':glass?'blur(10px)':'none',
-      '--ft-background':glass?"linear-gradient(rgb(5 10 31 / 34%),rgb(5 10 31 / 34%)),url('/api/finance_tracker/ui/glass-background.webp?v=4_5_0') center top / cover fixed":studio?'radial-gradient(circle, rgb(160 185 255 / 15%) 1px, transparent 1.5px) 0 0 / 18px 18px, radial-gradient(ellipse at 85% 12%, rgb(76 65 168 / 50%), transparent 48%), radial-gradient(ellipse at 15% 90%, rgb(178 48 141 / 24%), transparent 45%), linear-gradient(150deg,var(--ft-start),var(--ft-end))':'linear-gradient(150deg,var(--ft-start),var(--ft-end))',
+      '--ft-background':glass?"linear-gradient(rgb(5 10 31 / 34%),rgb(5 10 31 / 34%)),url('/api/finance_tracker/ui/glass-background.webp?v=4_5_1') center top / cover fixed":studio?'radial-gradient(circle, rgb(160 185 255 / 15%) 1px, transparent 1.5px) 0 0 / 18px 18px, radial-gradient(ellipse at 85% 12%, rgb(76 65 168 / 50%), transparent 48%), radial-gradient(ellipse at 15% 90%, rgb(178 48 141 / 24%), transparent 45%), linear-gradient(150deg,var(--ft-start),var(--ft-end))':'linear-gradient(150deg,var(--ft-start),var(--ft-end))',
       '--ft-radius':flat?'10px':'14px','--ft-inset-radius':flat?'7px':'10px','--ft-weight':high?'700':'600',
       '--ft-elevation':cardShadow,
       '--ft-raised':buttonShadow,
@@ -561,7 +561,7 @@ button.ft-pencil svg,button.ft-trash svg {width:17px;height:17px;display:block;f
   // Use HA's authenticated admin WebSocket commands, never direct storage writes.
   const dashboardPath='dashboard-finanzen';
   const resourcePath='/api/finance_tracker/ui/main.js';
-  const buildVersion='4.5.0';
+  const buildVersion='4.5.1';
   const servedVersion='__FT_MANIFEST_VERSION__';
   const assetVersion=buildVersion.replace(/[.-]/g,'_');
   const resourceUrl=resourcePath+'?v='+assetVersion;
@@ -584,36 +584,72 @@ button.ft-pencil svg,button.ft-trash svg {width:17px;height:17px;display:block;f
         const r=matches[0];
         if(r.url!==resourceUrl||r.type!=='module')await ws({type:'lovelace/resources/update',resource_id:r.id,url:resourceUrl,res_type:'module'});
       }else await ws({type:'lovelace/resources/create',url:resourceUrl,res_type:'module'});
-      if(exists){
-        // Add only the missing view, preserving the user's dashboard and visibility.
-        for(let attempt=0;attempt<2;attempt++){
-          const current=await ws({type:'lovelace/config',url_path:dashboardPath});
-          if(!current||!Array.isArray(current.views))throw Error('Dashboard-Konfiguration nicht verfügbar.');
-          const found=current.views.find(view=>view.path==='auswertungen');
-          if(found){
-            if(!(found.cards||[]).some(card=>card.type==='custom:finance-tracker-card'&&card.view==='analysis'))throw Error('Der Dashboard-Pfad „auswertungen“ wird bereits verwendet.');
-            return 'existing';
-          }
-          const master=current.views.find(view=>view.path==='stammdaten');
-          if(!master||(master.cards||[]).every(card=>card.type!=='custom:finance-tracker-card'||card.view!=='master'))throw Error('Die Finance-Stammdatenansicht wurde nicht gefunden.');
-          const designView={"title": "Auswertungen", "path": "auswertungen", "icon": "mdi:chart-areaspline", "type": "panel", "cards": [{"type": "custom:finance-tracker-card", "view": "analysis", "dashboard_path": "dashboard-finanzen"}]};
-          if(Object.hasOwn(master,'visible'))designView.visible=structuredClone(master.visible);
-          const latest=await ws({type:'lovelace/config',url_path:dashboardPath});
-          if(JSON.stringify(current)!==JSON.stringify(latest))continue;
-          await ws({type:'lovelace/config/save',url_path:dashboardPath,config:{...current,views:[...current.views,designView]}});
-          return 'existing';
+      const expected=created=>created?initialDashboard.views:initialDashboard.views.filter(view=>['auswertungen','design'].includes(view.path));
+      const missingViews=(config,wanted)=>{
+        if(!config||!Array.isArray(config.views))throw Error('Dashboard-Konfiguration nicht verfügbar.');
+        const missing=[];
+        for(const template of wanted){
+          const found=config.views.filter(view=>view.path===template.path);
+          const cardView=template.cards[0].view;
+          if(found.length>1||(found.length===1&&!(found[0].cards||[]).some(card=>card.type==='custom:finance-tracker-card'&&card.view===cardView)))throw Error('Der Dashboard-Pfad „'+template.path+'“ wird bereits verwendet.');
+          if(found.length===0)missing.push(template);
         }
-        throw Error('Das Dashboard wurde gleichzeitig verändert. Bitte erneut laden.');
+        return missing;
+      };
+      const readConfig=()=>ws({type:'lovelace/config',url_path:dashboardPath});
+      const saveConfig=config=>ws({type:'lovelace/config/save',url_path:dashboardPath,config});
+      const reconcile=async(created)=>{
+        const wanted=expected(created);
+        for(let attempt=0;attempt<3;attempt++){
+          const current=await readConfig();
+          const missing=missingViews(current,wanted);
+          if(!missing.length)return;
+          const rootView=cardView=>current.views.find(view=>(view.cards||[]).some(card=>card.type==='custom:finance-tracker-card'&&card.view===cardView));
+          const master=rootView('master'),ledger=rootView('ledger');
+          // Existing user dashboards are never reconstructed if the Finance Tracker origin cannot be verified.
+          if(!created&&(!master&&!ledger))throw Error('Das vorhandene Dashboard konnte nicht eindeutig dem Finance Tracker zugeordnet werden.');
+          const additions=missing.map(template=>{
+            const view=structuredClone(template);
+            // Design is a personal preference for all users of the monthly overview, not an administrative setting.
+            const source=template.path==='design'?(ledger||master):template.path==='auswertungen'?(master||ledger):null;
+            if(source&&Object.hasOwn(source,'visible'))view.visible=structuredClone(source.visible);
+            return view;
+          });
+          const latest=await readConfig();
+          if(JSON.stringify(current)!==JSON.stringify(latest))continue;
+          await saveConfig({...current,views:[...current.views,...additions]});
+          // HA may normalize or delay the stored config; only report success after reading it back.
+          if(!missingViews(await readConfig(),wanted).length)return;
+        }
+        throw Error('Die Dashboard-Ansichten konnten nicht vollständig bestätigt werden (gleichzeitige Änderung oder unvollständiges Speichern). Bitte Dashboard einrichten erneut ausführen.');
+      };
+      if(exists){
+        if(setup.createdPending){
+          // Recover a failed first save only for a dashboard created by this setup session.
+          let config;
+          try{config=await readConfig();}catch(error){if(error?.code!=='config_not_found')throw error;config=null;}
+          if(config==null||(Array.isArray(config.views)&&config.views.length===0))await saveConfig(structuredClone(initialDashboard));
+          else if(!Array.isArray(config.views)||!config.views.some(view=>(view.cards||[]).some(card=>card.type==='custom:finance-tracker-card')))throw Error('Das neu angelegte Dashboard wurde zwischenzeitlich anderweitig konfiguriert.');
+          await reconcile(true);
+          setup.createdPending=false;
+          return 'created';
+        }
+        await reconcile(false);
+        return 'existing';
       }
       await ws({type:'lovelace/dashboards/create',url_path:dashboardPath,title:'Finanzen',icon:'mdi:cash-multiple',show_in_sidebar:true,require_admin:true});
-      // Do not overwrite any existing dashboard, including an empty user-created one.
-      await ws({type:'lovelace/config/save',url_path:dashboardPath,config:initialDashboard});
+      setup.createdPending=true;
+      // A newly created dashboard alone receives the complete initial configuration.
+      await saveConfig(structuredClone(initialDashboard));
+      // Verify all six views; safely repair a partial first save rather than accepting a missing Design tab.
+      await reconcile(true);
+      setup.createdPending=false;
       return 'created';
     };
     if(navigator.locks?.request)return navigator.locks.request('finance-tracker-dashboard-setup',run);
     return run();
   }
-  const tag = 'finance-tracker-unified-panel-v450';
+  const tag = 'finance-tracker-unified-panel-v451';
   if (customElements.get(tag)) return;
   class Unified extends HTMLElement {
     constructor() {
@@ -790,10 +826,10 @@ button.ft-pencil svg,button.ft-trash svg {width:17px;height:17px;display:block;f
       this.started=true;
       this.error='';
       const modules=[
-        ['finance-tracker-panel-v450','/api/finance_tracker/ui/ledger.js?v='+assetVersion],
-        ['finance-tracker-planning-panel-v450','/api/finance_tracker/ui/planning.js?v='+assetVersion],
-        ['finance-tracker-templates-panel-v450','/api/finance_tracker/ui/templates.js?v='+assetVersion],
-        ['finance-tracker-closing-panel-v450','/api/finance_tracker/ui/closing.js?v='+assetVersion]
+        ['finance-tracker-panel-v451','/api/finance_tracker/ui/ledger.js?v='+assetVersion],
+        ['finance-tracker-planning-panel-v451','/api/finance_tracker/ui/planning.js?v='+assetVersion],
+        ['finance-tracker-templates-panel-v451','/api/finance_tracker/ui/templates.js?v='+assetVersion],
+        ['finance-tracker-closing-panel-v451','/api/finance_tracker/ui/closing.js?v='+assetVersion]
       ];
       try {
         if(!window.FTInterest) await import('/api/finance_tracker/ui/interest.js?v='+assetVersion);
@@ -898,7 +934,7 @@ ${window.FTBackgroundStyles}
           setup.pending=provisionDashboard(this._hass);
           const result=await setup.pending;
           setup.done=true;setup.attempts=0;
-          await window.FTDialog.alert('Dashboard-Einrichtung',result==='created'?'Dashboard Finanzen wurde angelegt. Bitte App neu laden.':'Dashboard bereits vorhanden. Ressource geprüft; bestehende Ansichten bleiben unverändert.');
+          await window.FTDialog.alert('Dashboard-Einrichtung',result==='created'?'Dashboard Finanzen wurde angelegt. Bitte App neu laden.':'Dashboard Finanzen wurde geprüft und fehlende Standardansichten ergänzt. Bitte App neu laden.');
         }catch(error){await window.FTDialog.alert('Dashboard-Einrichtung',error.message||String(error));}
         finally{setup.pending=null;setupButton.disabled=false;}
       });
@@ -974,10 +1010,10 @@ ${window.FTBackgroundStyles}
       const content=this.shadowRoot.getElementById('content');
       if(!content || content.dataset.mounted==='yes') return;
       content.dataset.mounted='yes';
-      const templates=document.createElement('finance-tracker-templates-panel-v450');
-      const planning=document.createElement('finance-tracker-planning-panel-v450');
-      const ledger=document.createElement('finance-tracker-panel-v450');
-      const closing=document.createElement('finance-tracker-closing-panel-v450');
+      const templates=document.createElement('finance-tracker-templates-panel-v451');
+      const planning=document.createElement('finance-tracker-planning-panel-v451');
+      const ledger=document.createElement('finance-tracker-panel-v451');
+      const closing=document.createElement('finance-tracker-closing-panel-v451');
       content.querySelector('#templates').appendChild(templates);
       content.querySelector('#planning').appendChild(planning);
       content.querySelector('#ledger').appendChild(ledger);

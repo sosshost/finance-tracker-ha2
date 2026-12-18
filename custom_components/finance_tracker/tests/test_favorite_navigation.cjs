@@ -22,3 +22,9 @@ move('/config');move('/dashboard-finanzen/monatsuebersicht');attach('ledger');as
 move('/config');const stale=attach('analysis');assert.equal(location.pathname,'/config','stale card ignored');
 store.delete('ft_start_view_v1:test-user:dashboard-finanzen');move('/dashboard-finanzen/auswertungen');attach('analysis');assert.equal(location.pathname,'/dashboard-finanzen/auswertungen','without favorite existing route remains');
 console.log('PASS: cold start, restored route, return from another app, same-view subview, internal navigation, stale card, no favorite');
+// A fresh user can open Design directly, without a prior month or finance data.
+hass.user={id:'fresh-test-user'};
+move('/dashboard-finanzen/design');attach('design');assert.equal(location.pathname,'/dashboard-finanzen/design');assert.equal(instances.at(-1).active,'design');
+move('/dashboard-finanzen/monatsuebersicht');attach('ledger');assert.equal(instances.at(-1).active,'ledger');
+move('/dashboard-finanzen/design');attach('design');assert.equal(instances.at(-1).active,'design');
+console.log('PASS: standalone Design route for a fresh user and subsequent navigation');

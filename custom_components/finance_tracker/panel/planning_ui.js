@@ -1,6 +1,6 @@
 /* Finance Tracker 3.0 · HA2.0 Finanzcockpit · read-only */
 (()=>{
-const tag='finance-tracker-planning-panel-v450';if(customElements.get(tag))return;
+const tag='finance-tracker-planning-panel-v451';if(customElements.get(tag))return;
 class Planning extends HTMLElement{
  constructor(){super();this.attachShadow({mode:'open'});this.shadowRoot.addEventListener('click',event=>{
   const button=event.composedPath().find(x=>x instanceof HTMLElement&&x.matches?.('button'));

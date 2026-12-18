@@ -1,6 +1,6 @@
 /* Finance Tracker 4.0 · Monatsabschluss: separate responsive fourth main view. */
 (() => {
-  const tag='finance-tracker-closing-panel-v450';
+  const tag='finance-tracker-closing-panel-v451';
   if(customElements.get(tag))return;
   // Presentation only: one rule code can describe several distinct findings.
   const severityRank={error:0,not_checkable:1,warning:2};
