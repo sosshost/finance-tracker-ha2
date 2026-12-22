@@ -7,7 +7,7 @@ const history={replaceState(_a,_b,p){location.pathname=p},pushState(_a,_b,p){loc
 const window={addEventListener(n,f){(listeners[n]??=[]).push(f)},dispatchEvent(e){for(const f of listeners[e.type]||[])f(e)}};
 class HTMLElement{constructor(){this.isConnected=true;this.style={};this.parentNode=null}append(el){el.parentNode=this}remove(){this.parentNode=null}}
 const customElements={get:n=>definitions[n],define:(n,v)=>definitions[n]=v};
-const document={createElement(){const core={active:'ledger',ready:true,selectCalls:[],setAttribute(){},remove(){},_applyFavorite(f){this.favorite=f;this[f.view+'Subview']=f.sub},selectTab(v){this.active=v;this.selectCalls.push(v)}};instances.push(core);return core}};
+const document={createElement(){const core={active:'ledger',ready:true,selectCalls:[],setAttribute(){},remove(){},_applyFavorite(f){this.favorite=f;this[f.view+'Subview']=f.sub},selectTab(v){this.active=v;this.displayedSubview=this[v+'Subview'];this.selectCalls.push(v)}};instances.push(core);return core}};
 class CustomEvent{constructor(type,options){this.type=type;this.detail=options?.detail}}
 const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
 const context={HTMLElement,customElements,document,window,history,location,CustomEvent,localStorage,tag:'test-core',Object};vm.createContext(context);vm.runInContext(src.slice(start,end),context);
@@ -19,6 +19,11 @@ attach('analysis');assert.equal(location.pathname,'/dashboard-finanzen/monatsueb
 move('/dashboard-finanzen/auswertungen');attach('analysis');assert.equal(location.pathname,'/dashboard-finanzen/auswertungen','normal internal navigation stays intact');
 move('/config');move('/dashboard-finanzen/auswertungen');attach('analysis');assert.equal(location.pathname,'/dashboard-finanzen/monatsuebersicht','return from another app');attach('ledger');
 move('/config');move('/dashboard-finanzen/monatsuebersicht');attach('ledger');assert.equal(instances[0].ledgerSubview,'balances','same-view subview restored');
+instances[0].ledgerSubview='changes';instances[0].displayedSubview='changes';instances[0].active='ledger';
+move('/config');move('/dashboard-finanzen/auswertungen');attach('analysis');
+assert.equal(location.pathname,'/dashboard-finanzen/monatsuebersicht');
+assert.equal(instances[0].displayedSubview,'balances','favorite updates displayed child even when redirecting to its already active main view');
+attach('ledger');assert.equal(instances[0].displayedSubview,'balances');
 move('/config');const stale=attach('analysis');assert.equal(location.pathname,'/config','stale card ignored');
 store.delete('ft_start_view_v1:test-user:dashboard-finanzen');move('/dashboard-finanzen/auswertungen');attach('analysis');assert.equal(location.pathname,'/dashboard-finanzen/auswertungen','without favorite existing route remains');
 console.log('PASS: cold start, restored route, return from another app, same-view subview, internal navigation, stale card, no favorite');

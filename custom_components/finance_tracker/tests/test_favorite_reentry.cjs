@@ -1,0 +1,17 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const classes=new Map();const window={addEventListener(){},removeEventListener(){},FTDesign:{}};
+const document={addEventListener(){},removeEventListener(){}};
+const context=vm.createContext({window,document,HTMLElement:class{},customElements:{get:k=>classes.get(k),define:(k,v)=>classes.set(k,v)},console});
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../panel/unified.js'),'utf8'),context);
+const proto=classes.get('finance-tracker-unified-panel-v452').prototype;
+const panels={ledger:{tab:'changes',context:'ledger',render(){this.rendered=this.tab}},planning:{section:'annual',view:'overview'},templates:{},closing:{}};
+const sections=Object.fromEntries(Object.keys(panels).map(k=>[k,{hidden:false}]));
+const host=Object.create(proto);
+Object.assign(host,{active:'ledger',ledgerSubview:'balances',masterSubview:'accounts',planningSubview:'planning',analysisSubview:'development',ready:true,dashboardMode:true,shadowRoot:{querySelector(s){const m=/^#(ledger|planning|templates|closing) > \*$/.exec(s);return m?panels[m[1]]:null},getElementById(s){return sections[s]},querySelectorAll(){return[]}},_syncDialogLayer(){},_reconcileMonth(){},renderSubnav(){this.navSelected=this[this.active+'Subview']}});
+host.selectTab('ledger',{native:true});assert.equal(panels.ledger.tab,'balances');assert.equal(panels.ledger.rendered,'balances');assert.equal(host.navSelected,'balances');
+host.analysisSubview='actual';host.selectTab('analysis',{native:true});assert.equal(panels.planning.section,'actual');assert.equal(host.navSelected,'actual');
+host.masterSubview='notifications';host.selectTab('master',{native:true});assert.equal(panels.ledger.tab,'notifications');assert.equal(panels.ledger.context,'master');
+const calls=[];const sidebar=Object.create(proto);
+Object.assign(sidebar,{_designInitialized:true,ready:true,dashboardMode:false,_hass:null,started:true,shadowRoot:{querySelector(){return null}},_layers:{observe(){}},renderShell(){},_syncHeader(){},_installSubnavObservers(){},_favorite(){return {view:'ledger',sub:'balances'}},selectTab(v,opt){calls.push([v,opt.native,this.ledgerSubview])},_maybeProvisionDashboard(){},renderSubnav(){calls.push('nav')}});
+sidebar.connectedCallback();assert.deepEqual(calls,[['ledger',true,'balances']]);
+console.log('Startansicht: Inhalt und aktiver Button bei Wiedereintritt synchron');

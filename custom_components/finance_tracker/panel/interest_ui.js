@@ -47,6 +47,20 @@
     .ftir-group>summary::after{content:'+';color:var(--primary-color,#4c9aff)}
     .ftir-group[open]>summary::after{content:'−'}
     .ftir-group>div{padding:0 10px 9px;min-width:0}
+    /* Keep owner disclosures together without changing their nested accounts. */
+    .ft-interest .ftir-owner-list{padding:8px 10px!important}
+    .ftir-owner-list>h2{font-size:15px;line-height:1.3;margin:0 0 4px}
+    .ft-interest .ftir-owner-list>.ftir-owner-group{margin:0;min-width:0;border:0!important;border-bottom:1px solid var(--ft-divider,var(--divider-color))!important;border-radius:0!important;background:transparent!important;box-shadow:none!important}
+    .ftir-owner-list>.ftir-owner-group:last-child{border-bottom:0!important}
+    .ftir-owner-list>.ftir-owner-group>summary{min-height:36px;padding:5px 6px;line-height:1.3;font-size:13px}
+    .ftir-owner-list>.ftir-owner-group>div{padding:0 6px 6px}
+    .ftir-report-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;align-items:end;padding:0 6px;margin:12px 0 0}
+    .wrap .ft-interest .ftir-report-tab{position:relative;z-index:1;min-width:0;min-height:40px;padding:6px 3px!important;border:1px solid var(--ft-divider)!important;border-bottom:0!important;border-radius:10px 10px 0 0!important;background:var(--ft-card2)!important;color:var(--ft-card2-text)!important;background-image:none!important;box-shadow:none!important;font-size:12px;font-weight:600;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+    .wrap .ft-interest .ftir-report-tab[aria-selected="true"]{z-index:3;min-height:44px;background:var(--ft-card)!important;color:var(--ft-card-accent)!important;box-shadow:inset 0 3px 0 var(--ft-card-accent)!important;font-weight:700}
+    .ftir-report-panes{position:relative;z-index:2;min-width:0;border:1px solid var(--ft-divider);border-radius:0 0 var(--ft-inset-radius) var(--ft-inset-radius);background:var(--ft-card);padding:8px;margin-top:-1px}
+    .ftir-report-panes [data-ftir-pane]>section.panel{margin:0!important}
+    .ftir-report-panes [data-ftir-pane]>section.panel:only-child{box-shadow:none!important}
+    .ftir-chart-months>summary{min-height:40px;padding:6px 10px}
     .ftir-bank{margin:12px 2px 5px;color:var(--secondary-text-color,#9baaba);font-size:12px;overflow-wrap:anywhere}
     .ftir-account>summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) 16px;min-height:54px}
     .ftir-account>summary span:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -347,7 +361,7 @@
     }).join('');
     const labels = rows.map((p,i) => i % 2 === 0 || i === 11 ? `<text x="${x(i)}" y="140" text-anchor="middle">${p.month.slice(5)}</text>` : '').join('');
     return `<section class="panel"><h2 class="section-title">Kumulierte Zinsgutschriften</h2><div class="ftir-chart"><svg role="img" aria-label="Kumulierte Bruttoerträge im Jahresverlauf, in Euro" viewBox="0 0 350 148">${axis}${shapes}${labels}</svg></div><div class="ftir-legend">${series.map(s=>`<span style="color:${s.color}">${s.name}</span>`).join('')}</div>
-      <details class="ftir-group" ${detailsTag('table:','chart',open)}><summary>Monatswerte</summary><div><table class="ftir-table"><thead><tr><th>Monat</th><th>Gebucht</th><th>Planung</th><th>Unabhängig</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.month.slice(5)}</td><td>${r.month<=asOf.slice(0,7)?money(r.actual):'—'}</td><td>${money(r.planned)}</td><td>${money(r.independent)}</td></tr>`).join('')}</tbody></table></div></details></section>`;
+      <details class="ftir-group ftir-chart-months" ${detailsTag('table:','chart',open)}><summary>Monatswerte</summary><div><table class="ftir-table"><thead><tr><th>Monat</th><th>Gebucht</th><th>Planung</th><th>Unabhängig</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.month.slice(5)}</td><td>${r.month<=asOf.slice(0,7)?money(r.actual):'—'}</td><td>${money(r.planned)}</td><td>${money(r.independent)}</td></tr>`).join('')}</tbody></table></div></details></section>`;
   }
 
   function accountDetails(a, open) {
@@ -512,9 +526,12 @@
     ${panel.interestError?notice(panel.interestError):''}
     ${!report.released_months.length && Number(report.as_of.slice(0,4)) <= year?'<p class="muted">Keine freigegebenen Monatsplanungen im Prognosezeitraum dieses Jahres. Die Prognose verwendet verfügbare Kontobewegungen und bekannte Zinskonditionen.</p>':''}
     ${omitted?notice(`${omitted} freigegebene Planpositionen haben fehlende oder ungeeignete Kontozuordnungen. Nur zuordenbare Kontobewegungen fließen ein.`):''}
-    </section>${accounts.length?chart(cumulative(accounts,year),report.as_of,open):'<section class="panel">Keine verzinsten Konten oder erfassten Zinsgutschriften in dieser Auswahl.</section>'}
-    ${[...byOwner].map(([name,banks])=>`<section class="panel"><details class="ftir-group" ${detailsTag('owner:',name,open)}><summary>${esc(name)}</summary><div>${[...banks].map(([bank,rows])=>`<h3 class="ftir-bank">${esc(bank||'Ohne Bankangabe')}</h3>${rows.map(a=>accountDetails(a,open)).join('')}`).join('')}</div></details></section>`).join('')}
-    ${taxMarkup(taxGroups,open)}</div>`;
+    </section>${(()=>{const tabs=[['owners','Konten nach Inhaber'],['tax','Freistellungsauftrag'],['chart','Kumulierte Zinsentwicklung']];const active=tabs.some(([id])=>id===panel.interestDetailTab)?panel.interestDetailTab:'owners';
+      const owners=byOwner.size?`<section class="panel ftir-owner-list"><h2 class="section-title">Konten nach Inhaber</h2>${[...byOwner].map(([name,banks])=>`<details class="ftir-group ftir-owner-group" ${detailsTag('owner:',name,open)}><summary>${esc(name)}</summary><div>${[...banks].map(([bank,rows])=>`<h3 class="ftir-bank">${esc(bank||'Ohne Bankangabe')}</h3>${rows.map(a=>accountDetails(a,open)).join('')}`).join('')}</div></details>`).join('')}</section>`:'<section class="panel">Keine verzinsten Konten oder erfassten Zinsgutschriften in dieser Auswahl.</section>';
+      const chartPanel=accounts.length?chart(cumulative(accounts,year),report.as_of,open):'<section class="panel">Keine verzinsten Konten oder erfassten Zinsgutschriften in dieser Auswahl.</section>';
+      const contents={owners,tax:taxMarkup(taxGroups,open),chart:chartPanel};
+      return `<div class="ftir-report-tabs" role="tablist" aria-label="Bereiche der Zinsentwicklung">${tabs.map(([id,label])=>`<button type="button" class="ftir-report-tab" role="tab" id="ftir-tab-${id}" data-ftir-tab="${id}" aria-selected="${id===active}" aria-controls="ftir-pane-${id}" tabindex="${id===active?'0':'-1'}">${label}</button>`).join('')}</div><div class="ftir-report-panes">${tabs.map(([id])=>`<div id="ftir-pane-${id}" data-ftir-pane="${id}" role="tabpanel" aria-labelledby="ftir-tab-${id}" ${id===active?'':'hidden'}>${contents[id]}</div>`).join('')}</div>`;
+    })()}</div>`;
   }
 
   const ownerOptions = list => [{id:'',name:'Alle Kontoinhaber'},...list.map(o=>({id:o,name:o}))];
@@ -541,10 +558,22 @@
     if (seq === panel.interestRequest && panel.section === 'interest') panel.render();
   }
 
+  function selectReportTab(panel, id, focus=false) {
+    const root=panel.shadowRoot?.querySelector('[data-ftir-report]');
+    if(!root||!['owners','tax','chart'].includes(id))return;
+    panel.interestDetailTab=id;
+    root.querySelectorAll('[data-ftir-tab]').forEach(button=>{const selected=button.dataset.ftirTab===id;button.setAttribute('aria-selected',String(selected));button.tabIndex=selected?0:-1;if(selected&&focus)button.focus({preventScroll:true});});
+    root.querySelectorAll('[data-ftir-pane]').forEach(pane=>{pane.hidden=pane.dataset.ftirPane!==id;});
+  }
+
   function bindReport(panel) {
     const root = panel.shadowRoot.querySelector('[data-ftir-report]');
     const report = panel.interestReport;
     if (!root || !report) return;
+    root.querySelectorAll('[data-ftir-tab]').forEach(button=>{
+      button.addEventListener('click',()=>selectReportTab(panel,button.dataset.ftirTab,true));
+      button.addEventListener('keydown',e=>{const ids=['owners','tax','chart'],i=ids.indexOf(button.dataset.ftirTab);let n;if(e.key==='ArrowRight')n=(i+1)%ids.length;else if(e.key==='ArrowLeft')n=(i+ids.length-1)%ids.length;else if(e.key==='Home')n=0;else if(e.key==='End')n=ids.length-1;else return;e.preventDefault();selectReportTab(panel,ids[n],true);});
+    });
     bindPicker(root,'year','Jahr auswählen',yearOptions(report),id => {
       panel.interestYear = Number(id);loadReport(panel);
     });
@@ -565,5 +594,5 @@
   }
 
   window.FTInterest = {api,bindReport,cents,closingDetails,editTaxFields,loadReport,openKeys,planSummary,proposalMarkup,
-    renderReport,review,settings,styles,taxes};
+    renderReport,review,selectReportTab,settings,styles,taxes};
 })();

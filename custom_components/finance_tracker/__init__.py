@@ -245,6 +245,14 @@ def _register_plan_editor(hass: HomeAssistant) -> None:
                     "release",
                     "revise",
                     "delete",
+                    "drafts_preview",
+                    "drafts_apply",
+                    "template_preview",
+                    "template_sync",
+                    "annual_create",
+                    "annual_release",
+                    "annual_revise",
+                    "annual_delete",
                 ]
             ),
             vol.Optional("data", default={}): dict,
@@ -252,6 +260,12 @@ def _register_plan_editor(hass: HomeAssistant) -> None:
     )
     @websocket_api.async_response
     async def plan_editor_command(hass, connection, msg):
+        if msg["op"] in ("template_preview", "template_sync", "drafts_preview", "drafts_apply") and _read_only(connection.user):
+            connection.send_error(msg["id"], "unauthorized", "Schreibberechtigung für Monatsplanung erforderlich")
+            return
+        if msg["op"].startswith("annual_") and _read_only(connection.user):
+            connection.send_error(msg["id"], "unauthorized", "Schreibberechtigung für Jahresplanung erforderlich")
+            return
         if msg["op"] == "save" and "debit_enabled" in msg["data"] and not connection.user.is_admin:
             connection.send_error(msg["id"], "unauthorized", "Lastschriftmerkmale dürfen nur Administratoren ändern")
             return
@@ -265,6 +279,7 @@ def _register_plan_editor(hass: HomeAssistant) -> None:
             hass,
             msg["op"],
             msg["data"],
+            connection.user.is_admin,
         )
 
     websocket_api.async_register_command(hass, plan_editor_command)

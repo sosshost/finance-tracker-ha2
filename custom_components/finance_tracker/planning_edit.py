@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 from homeassistant.exceptions import HomeAssistantError
 from .ledger import validate_month, now
+from .annual_planning import closing_progress
 from .direct_debit import SCHEMA as DEBIT_SCHEMA, save as save_debit, config as debit_config
 from .plan_templates import SCHEMA as TEMPLATE_SCHEMA, verify as verify_template
 
@@ -26,9 +27,23 @@ def _open(hass):
   db.executescript(SCHEMA+TEMPLATE_SCHEMA+DEBIT_SCHEMA)
  return db
 
-def action(hass,op,data):
+def action(hass,op,data,admin=False):
+ if op in ('drafts_preview','drafts_apply'):
+  from .draft_sync import template_drafts
+  with _open(hass) as db:
+   return template_drafts(db,data,op=='drafts_apply',admin)
  month=validate_month(data.get('month'))
  with _open(hass) as db:
+  if op in ("template_preview","template_sync"):
+   from .draft_sync import reconcile
+   return reconcile(db,month,data,op=="template_sync",admin)
+  if op in ('annual_create','annual_release','annual_revise','annual_delete'):
+   # Annual actions use the existing editor and its provenance guards; prevent
+   # racing a concurrent month close or edit in the same write transaction.
+   db.execute('BEGIN IMMEDIATE')
+   if closing_progress(db,month)[0]:
+    raise HomeAssistantError('Monat bereits abgeschlossen. Zuerst Monatsabschluss aufheben.')
+   op=op.removeprefix('annual_')
   existing=db.execute('SELECT status FROM ft3_plan_months WHERE month=?',(month,)).fetchone()
   if op=='info':
    return {'month':month,'status':existing['status'] if existing else 'imported','editable':bool(existing),'positions':[dict(r) for r in db.execute('SELECT id,name,kind,source_row FROM ft3_positions ORDER BY source_row')], 'debit_positions':{r['position_id']:dict(r) for r in db.execute('SELECT * FROM ft5_debit_positions WHERE month=?',(month,))}, 'debit_templates':{r['template_id']:dict(r) for r in db.execute('SELECT * FROM ft5_debit_templates')}, 'template_transfer_targets':{r['template_id']:r['to_account_id'] for r in db.execute('SELECT template_id,to_account_id FROM ft4_plan_transfer_targets WHERE month=?',(month,))}, 'manual_transfer_targets':{r['position_id']:r['to_account_id'] for r in db.execute('SELECT position_id,to_account_id FROM ft4_manual_plan_targets WHERE month=?',(month,))}, 'account_assignments':{**{r['position_id']:r['account_id'] for r in db.execute('SELECT position_id,account_id FROM ft3_plan_accounts WHERE month=?',(month,))}, **{'tpl:'+r['template_id']:r['account_id'] for r in db.execute('SELECT template_id,account_id FROM ft3_template_plan_items WHERE month=? AND account_id IS NOT NULL',(month,))}}, 'accounts':[dict(r) for r in db.execute('SELECT id,name,kind FROM ft_accounts WHERE active=1 ORDER BY name')], 'excluded':[r['position_id'] for r in db.execute('SELECT position_id FROM ft3_plan_exclusions WHERE month=?',(month,))], 'categories':{**{r['position_id']:r['category_id'] for r in db.execute('SELECT position_id,category_id FROM ft3_plan_categories WHERE month=?',(month,))}, **{'tpl:'+r['template_id']:r['category_id'] for r in db.execute('SELECT template_id,category_id FROM ft3_template_plan_items WHERE month=? AND category_id IS NOT NULL',(month,))}}, 'mapped_categories':{r['id']:r['category_id'] for r in db.execute('SELECT p.id,m.category_id FROM ft3_positions p JOIN ft3_category_mapping m ON p.name=m.source_name AND p.kind=m.source_kind')}, 'template_items':[dict(r) for r in db.execute('SELECT i.*,t.name,t.kind FROM ft3_template_plan_items i JOIN ft3_templates t ON t.id=i.template_id WHERE i.month=?',(month,))]}
@@ -39,7 +54,7 @@ def action(hass,op,data):
    tids=data.get('template_ids',[])
    if not isinstance(tids,list) or any(not isinstance(t,str) for t in tids):raise HomeAssistantError('Ungültige Vorlagenauswahl')
    target_imported=bool(db.execute('SELECT 1 FROM ft3_periods WHERE period=?',(month,)).fetchone())
-   db.execute('BEGIN IMMEDIATE')
+   if not db.in_transaction:db.execute('BEGIN IMMEDIATE')
    db.execute('INSERT INTO ft3_plan_months VALUES(?,?,?,?)',(month,'draft',now(),now()))
    db.execute("INSERT OR IGNORE INTO ft3_plan_exclusions SELECT ?,id FROM ft3_positions WHERE kind IN ('income','expense','saving_transfer','household_aggregate')",(month,))
    for tid in set(tids):

@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .ledger import validate_month
 from .closing_balance import balance as reference_balance
 from .plan_actual import active_links
+from .finance_planning import monthly_result
 
 
 def _exists(db, table):
@@ -200,7 +201,9 @@ def validate_month_report(hass, month, connection=None):
         owner_reports=owner_summaries(account_results, transactions, findings, db)
         counts={s:sum(f['severity']==s for f in findings) for s in ('error','warning','not_checkable')}
         ready=counts['error']==0 and counts['not_checkable']==0
-        return {'validation_revision':'4.5.0-dev.12','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+        closed = bool(account_results) and all(a['closed_at'] for a in account_results)
+        result = monthly_result(db,month,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")},planned=False) if closed else None
+        return {'balance_result':result,'validation_revision':'4.5.0-dev.12','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
 
 
 def owner_summaries(accounts, transactions, findings, db):

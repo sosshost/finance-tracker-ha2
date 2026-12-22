@@ -389,7 +389,7 @@ def _allocated_amount(links):
     return total + sum(max(legs) for legs in transfers.values())
 
 
-def _planned_movements(db, tables, accounts, settings, today, end):
+def _planned_movements(db, tables, accounts, settings, today, end, mapped_by_account=None):
     flows = defaultdict(int)
     mapped_remainders = defaultdict(int)
     releases = []
@@ -423,6 +423,9 @@ def _planned_movements(db, tables, accounts, settings, today, end):
             remainder = max(0, abs(pos["amount_cents"]) - _allocated_amount(links))
             if pid in mapped:
                 mapped_remainders[month] += remainder
+                if mapped_by_account is not None:
+                    key = (month, assignments.get(pid) or "")
+                    mapped_by_account[key] = mapped_by_account.get(key, 0) + remainder
                 continue
             if not remainder or (not links and (pos["name"], kind) in skipped):
                 continue
@@ -466,9 +469,10 @@ def _report(db, year, today, *, forecast=True):
     bad_plans = {}
     plan = independent = {}
     plan_offsets = {}
+    mapped_by_account = {}
     if forecast and inputs and end > today:
         flows, plan_offsets, released, bad_plans = _planned_movements(
-            db, tables, accounts, settings, today, end
+            db, tables, accounts, settings, today, end, mapped_by_account
         )
         monthly_savings = {
             (day, a.account_id): settings[a.account_id]["saving_cents"]
@@ -564,12 +568,25 @@ def _report(db, year, today, *, forecast=True):
             ),
         })
     rows.sort(key=lambda a: (a["owner"].casefold(), a["bank"].casefold(), a["name"].casefold(), a["account_id"]))
+    account_income = {}
+    for month in months:
+        values = {}
+        for (m, aid), amount in mapped_by_account.items():
+            if m == month:
+                values.setdefault(aid, {"expected_cents": 0, "adjustment_cents": 0})["adjustment_cents"] -= amount
+        for row in rows:
+            expected = row["months"][month]["planned_credit_cents"]
+            if expected:
+                value = values.setdefault(row["target_account_id"], {"expected_cents": 0, "adjustment_cents": 0})
+                value["expected_cents"] += expected
+                value["adjustment_cents"] += expected
+        account_income[month] = values
     return {
         "year": year, "as_of": today.isoformat(), "accounts": rows,
         "released_months": [m for m in released if m.startswith(str(year))],
         "unassigned": {m: n for m, n in bad_plans.items() if m.startswith(str(year))},
         "planning_income": {
-            m: {"expected_cents": expected, "adjustment_cents": expected - plan_offsets.get(m, 0)}
+            m: {"expected_cents": expected, "adjustment_cents": expected - plan_offsets.get(m, 0), "accounts": account_income[m]}
             for m in months if (expected := sum(a["months"][m]["planned_credit_cents"] for a in rows)) or plan_offsets.get(m)
         },
     }

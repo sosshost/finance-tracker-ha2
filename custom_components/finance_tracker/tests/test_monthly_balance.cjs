@@ -7,12 +7,12 @@ h.data={timeline:[{period:'2026-10',kind:'income',amount:100000},{period:'2026-1
 h.trendMonths=new Set(['2026-10','2026-11','2026-12','2026-08']);
 let sel=h.balanceSelection();assert.equal(sel.totals.income,170500);assert.equal(sel.totals.expense,-170000);assert.equal(sel.totals.net,500);assert.equal(sel.closed,1);assert.equal(sel.available.length,3);
 let html=h.monthlyBalanceMarkup();assert(html.includes('3/4 Monate mit Daten'));assert(html.includes('Fehlende Monate nicht eingerechnet'));assert(html.includes(h.balanceSigned(-170000)));assert.equal((html.match(/class="ft-balance-bar"/g)||[]).length,6);
-assert.equal((html.match(/class="ft-balance-net-line"/g)||[]).length,2);
+assert.equal((html.match(/class="ft-balance-net-arrow"/g)||[]).length,3);assert(!html.includes('class="ft-balance-net-line"'));
 assert(h.balanceMonthDetail('2026-11',sel.rows).includes('Kontendifferenz (separat)'));assert(h.balanceMonthDetail('2026-12',sel.rows).includes(h.balanceSigned(-60000)));assert.equal(h.balanceInspectMonth,'2026-12');
 h.balanceHidden=new Set(['income','expense','net']);html=h.monthlyBalanceMarkup();assert(!html.includes('class="ft-balance-bar"'));assert(html.includes(h.balanceSigned(500)));assert.equal((html.match(/data-balance-point=/g)||[]).length,3);
-h.balanceHidden.clear();h.trendMonths=new Set(['2025-12','2026-12']);html=h.monthlyBalanceMarkup();assert(!html.includes('class="ft-balance-net-line"'));assert(html.includes("2025–2026"));assert(!/NaN|Infinity/.test(html));assert.equal(h.balanceSelection().totals.net,-60000);
+h.balanceHidden.clear();h.trendMonths=new Set(['2025-12','2026-12']);html=h.monthlyBalanceMarkup();assert.equal((html.match(/class="ft-balance-net-arrow"/g)||[]).length,2);assert(html.includes("2025–2026"));assert(!/NaN|Infinity/.test(html));assert.equal(h.balanceSelection().totals.net,-60000);
 h.trendMonths=new Set(['2025-12']);html=h.monthlyBalanceMarkup();assert(html.includes('0,00'));assert(!/NaN|Infinity/.test(html));assert.equal(h.balanceInspectMonth,'2025-12');
-h.trendMonths=new Set(['2026-08']);html=h.monthlyBalanceMarkup();assert(html.includes('Keine Daten für die Auswahl'));assert(html.includes('—'));assert(!html.includes('data-balance-point='));
+h.trendMonths=new Set(['2026-08']);html=h.monthlyBalanceMarkup();assert(html.includes('Keine Daten für die Auswahl'));assert(html.includes('—'));assert(!html.includes('data-balance-point='));assert(/text-anchor="middle">Aug<\/text>/.test(html));
 h.trendMonths.clear();html=h.monthlyBalanceMarkup();assert(html.includes('Keine Monate ausgewählt'));
 console.log('PASS: selected cents, signs, closing precedence, interest, transfers excluded, missing, zero, negative, nonconsecutive, mixed-year, toggles, separate closing difference');
 // The stock comes from all account points (not selected-account filters or flow totals).
@@ -30,4 +30,17 @@ h.balanceHidden.clear();h.trendMonths=new Set(['2026-10','2026-12','2027-01']);h
 h.data.timeline=[];h.data.historical_months=[];h.trendMonths=new Set(['2026-09']);html=h.monthlyBalanceMarkup();assert(html.includes('data-balance-point="2026-09"'));assert(html.includes('Keine Monatsbilanz'));assert(html.includes(h.money(50000)));
 h.data.account_trends.accounts[0].points.push({period:'2026-09',balance_cents:null});assert(!h.balanceAccountTotals().has('2026-09'));
 console.log('PASS: all-account stock, signed debts, source, dual axis, area behind bars, gaps, toggle, stock-only month, invalid values, independent filters and flow totals');
-h.data.stock_forecast={'2026-12':{value:123456,count:2,income:4000,expense:-1000,posted:0,interest_adjustment:100}};h.trendMonths=new Set(['2026-11','2026-12']);html=h.monthlyBalanceMarkup();assert(html.includes('Forecast Monatsende'));assert(html.includes('stroke-dasharray="4 3"'));assert.equal(h.balanceAccountTotals().get('2026-12').value,123456);h.resetTrendMonths();assert.equal(h.trendMonths.size,2);console.log('PASS: forecast series and default selection');
+h.data.stock_forecast={'2026-12':{value:123456,count:2,income:4000,expense:-1000,posted:0,interest_adjustment:100}};h.trendMonths=new Set(['2026-11','2026-12']);html=h.monthlyBalanceMarkup();assert(html.includes('Forecast Monatsende'));assert(html.includes('stroke-dasharray="4 3"'));assert.equal(h.balanceAccountTotals().get('2026-12').value,123456);// Freeze the local calendar to test the default selection across year boundaries.
+for(const [year,month,day,expected] of [
+ [2026,11,31,['2026-11','2026-12','2027-01']],
+ [2027,0,1,['2026-12','2027-01','2027-02']],
+ [2028,1,29,['2028-01','2028-02','2028-03']]
+]){
+ context.Date=class extends Date{constructor(...args){super(...(args.length?args:[year,month,day,12]));}};
+ for(let i=2;i<=10;i++)expected.push(new Date(year,month+i,1,12).toLocaleDateString('sv-SE').slice(0,7));
+ h.resetTrendMonths();assert.equal(h.trendMonths.size,12);assert.deepEqual([...h.trendMonths],expected);
+ h.shiftDevelopmentSelection(expected[1],h.shiftMonth(expected[1],1));
+ assert.deepEqual([...h.trendMonths],expected.map(m=>h.shiftMonth(m,1)));
+}
+delete context.Date;
+console.log('PASS: forecast series, twelve-month default, December/January, leap year and cursor shift');

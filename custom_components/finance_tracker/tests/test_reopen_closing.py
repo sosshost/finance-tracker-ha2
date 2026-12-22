@@ -14,6 +14,7 @@ ha = types.ModuleType('homeassistant'); exceptions = types.ModuleType('homeassis
 class HomeAssistantError(Exception): pass
 exceptions.HomeAssistantError = HomeAssistantError
 sys.modules.setdefault('homeassistant', ha); sys.modules.setdefault('homeassistant.exceptions', exceptions)
+HomeAssistantError = sys.modules['homeassistant.exceptions'].HomeAssistantError
 ledger_mod = importlib.import_module('ft_offline.ledger')
 Ledger = ledger_mod.Ledger
 validate = importlib.import_module('ft_offline.month_validation').validate_month_report
