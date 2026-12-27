@@ -12,7 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from .notification_settings import enabled as notification_enabled
 from .ledger import Ledger, now, validate_month
 from homeassistant.util import dt as dt_util
-from .finance_planning import read_planning
+from .finance_planning import read_planning, planning_rows
 from .plan_actual import SCHEMA as LINKS_SCHEMA, active_links
 from .booking_proposals import SCHEMA as PROPOSALS_SCHEMA
 
@@ -25,14 +25,16 @@ def _emit(hass, payload):
     if not notification_enabled(hass, payload["status"]):
         return
     def fire():
+        if not hass.data.get('finance_tracker',{}).get('active',False):
+            return
         try:
             hass.bus.async_fire(EVENT_TYPE, payload)
-        except Exception:
-            _LOGGER.exception("Finance Tracker event dispatch failed")
+        except Exception as exc:
+            _LOGGER.error("Finance Tracker event dispatch failed (%s)", type(exc).__name__)
     try:
         hass.loop.call_soon_threadsafe(fire)
-    except Exception:
-        _LOGGER.exception("Finance Tracker event scheduling failed")
+    except Exception as exc:
+        _LOGGER.error("Finance Tracker event scheduling failed (%s)", type(exc).__name__)
 
 
 SCHEMA = '''
@@ -165,10 +167,10 @@ def reconcile_current_month(hass, today=None):
     with connect(hass) as db:
         if not db.execute('SELECT 1 FROM ft5_debit_failures WHERE month=?',(month,)).fetchone():
             return (0,0)
-    rows = read_planning(hass.config.path('finance/household_v2.db'),month)['rows']
     with connect(hass) as db:
         db.execute('BEGIN IMMEDIATE')
-        result = reconcile_resolved_failures(db,month,rows)
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        result = reconcile_resolved_failures(db,month,planning_rows(db,month,tables))
     _LOGGER.warning('Finance Tracker Lastschriftbereinigung dev.6 %s: %s Kontozuordnungen, %s erledigte Fehler',month,*result)
     return result
 
@@ -186,7 +188,7 @@ def run(hass,today=None):
             return {'enabled':True,'posted':0,'blocked':[]}
         if not db.execute("SELECT 1 FROM ft3_plan_months WHERE month=? AND status='released'",(month,)).fetchone():
             return {'enabled':True,'posted':0,'blocked':[]}
-    snapshot=read_planning(hass.config.path('finance/household_v2.db'),month)
+    snapshot=read_planning(hass.config.path('finance/household_v2.db'),month,scope='rows')
     posted=0;blocked=[]
     for row in snapshot['rows']:
         pid=row.get('position_id');kind=row.get('kind')
@@ -206,6 +208,11 @@ def run(hass,today=None):
             if db.execute('SELECT 1 FROM ft5_debit_runs WHERE month=? AND position_id=?',(month,pid)).fetchone():continue
             # Do not recreate intentionally cancelled/voided/previously processed positions.
             if db.execute('SELECT 1 FROM ft5_debit_events WHERE month=? AND position_id=?',(month,pid)).fetchone():continue
+            # The plan may have been revised and released while the job was queued.
+            tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            current_row=next((r for r in planning_rows(db,month,tables) if r['position_id']==pid),None)
+            if not current_row or current_row['kind']!=kind:continue
+            row=current_row
             amount=abs(int(row.get('amount_cents') or 0))
             if not amount:continue
             try:
@@ -243,13 +250,11 @@ def run(hass,today=None):
                 postings=[(tx,cfg['account_id'],-amount if kind!='income' else amount)]
                 if kind=='saving_transfer':
                     second=uuid4().hex;postings.append((second,cfg['to_account_id'],amount))
-                category=None
-                if kind!='saving_transfer':
-                    if pid.startswith('tpl:'):
-                        c=db.execute('SELECT category_id FROM ft3_template_plan_items WHERE month=? AND template_id=?',(month,pid[4:])).fetchone()
-                    else:c=db.execute('SELECT category_id FROM ft3_plan_categories WHERE month=? AND position_id=?',(month,pid)).fetchone()
-                    category=c[0] if c else None
-                    if category:ledger._validate_category(db,category,kind)
+                if pid.startswith('tpl:'):
+                    c=db.execute('SELECT category_id FROM ft3_template_plan_items WHERE month=? AND template_id=?',(month,pid[4:])).fetchone()
+                else:c=db.execute('SELECT category_id FROM ft3_plan_categories WHERE month=? AND position_id=?',(month,pid)).fetchone()
+                category=c[0] if c else None
+                if category:ledger._validate_category(db,category,kind)
                 for tid,aid,signed in postings:
                     db.execute('INSERT INTO ft_transactions VALUES(?,?,?,?,?,?,?,?,?,0)',
                         (tid,booked.isoformat(),aid,category,('transfer' if transfer_id else kind),signed,desc,transfer_id,now()))

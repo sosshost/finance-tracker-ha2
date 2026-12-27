@@ -1,50 +1,70 @@
 title: Finanzen
 views:
-  - title: Monatsübersicht
-    path: monatsuebersicht
-    icon: mdi:wallet
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: ledger
-        dashboard_path: dashboard-finanzen
-  - title: Finanzplanung
-    path: finanzplanung
-    icon: mdi:chart-line
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: planning
-        dashboard_path: dashboard-finanzen
-  - title: Auswertungen
-    path: auswertungen
-    icon: mdi:chart-areaspline
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: analysis
-        dashboard_path: dashboard-finanzen
-  - title: Stammdaten
-    path: stammdaten
-    icon: mdi:database
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: master
-        dashboard_path: dashboard-finanzen
-  - title: Abschluss
-    path: abschluss
-    icon: mdi:clipboard-check-outline
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: closing
-        dashboard_path: dashboard-finanzen
-  - title: Design
-    path: design
-    icon: mdi:palette-outline
-    type: panel
-    cards:
-      - type: custom:finance-tracker-card
-        view: design
-        dashboard_path: dashboard-finanzen
+- title: Monat
+  path: monatsuebersicht
+  icon: mdi:wallet
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: ledger
+    dashboard_path: dashboard-finanzen
+- title: Buchungen
+  path: buchungen
+  icon: mdi:book-open-variant
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: bookings
+    dashboard_path: dashboard-finanzen
+- title: Planung
+  path: finanzplanung
+  icon: mdi:chart-line
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: planning
+    dashboard_path: dashboard-finanzen
+- title: Entwicklung
+  path: auswertungen
+  icon: mdi:chart-areaspline
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: analysis
+    dashboard_path: dashboard-finanzen
+- title: Monatsabschluss
+  path: abschluss
+  icon: mdi:clipboard-check-outline
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: closing
+    dashboard_path: dashboard-finanzen
+  subview: true
+- title: Einstellungen
+  path: stammdaten
+  icon: mdi:database
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: master
+    dashboard_path: dashboard-finanzen
+  subview: true
+- title: Jahresplanung · Abschlüsse
+  path: abschlussuebersicht
+  icon: mdi:calendar-check
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: annual
+    dashboard_path: dashboard-finanzen
+  subview: true
+- title: Design
+  path: design
+  icon: mdi:palette-outline
+  type: panel
+  cards:
+  - type: custom:finance-tracker-card
+    view: design
+    dashboard_path: dashboard-finanzen
+  subview: true

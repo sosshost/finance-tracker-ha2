@@ -8,3 +8,8 @@ SIDEBAR_PATH = "finance"
 SIDEBAR_TITLE = "Finance"
 SIDEBAR_ICON = "mdi:wallet-bifold"
 MAIN_PANEL_ELEMENT = "finance-tracker-unified-panel-v452"
+
+LEDGER_READS = frozenset({
+    "overview", "audit_log", "transaction_detail", "closing_history",
+    "month_summary", "budget_summary", "year_summary", "booking_receipt",
+})

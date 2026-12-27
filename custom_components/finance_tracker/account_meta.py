@@ -56,6 +56,9 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
             "ALTER TABLE ft_account_meta ADD COLUMN tolerance_cents INTEGER NOT NULL DEFAULT 0"
         )
 
+    for field, default in (("inflow_enabled",0),("inflow_goal",0),("inflow_days",3),("inflow_final",1)):
+        if field not in columns:
+            db.execute(f"ALTER TABLE ft_account_meta ADD COLUMN {field} INTEGER NOT NULL DEFAULT {default}")
     if "monitor_enabled" not in columns:
         db.execute("ALTER TABLE ft_account_meta ADD COLUMN monitor_enabled INTEGER")
     if "monitor_threshold_cents" not in columns:
@@ -279,6 +282,16 @@ def action(hass, op, data):
                 _now(),
             ),
         )
+        fields = ('inflow_enabled','inflow_goal','inflow_days','inflow_final')
+        if any(k in data for k in fields):
+            active, goal, days, final = (data.get(k) for k in fields)
+            if (type(active) is not bool or type(final) is not bool or
+                    type(goal) is not int or not int(active) <= goal <= 100000000 or
+                    type(days) is not int or not 0 <= days <= 27):
+                raise HomeAssistantError('Mindestgeldeingang oder Vorwarnzeit ungültig')
+            db.execute("""UPDATE ft_account_meta SET inflow_enabled=?,inflow_goal=?,
+                       inflow_days=?,inflow_final=? WHERE account_id=?""",
+                       (int(active),goal,days,int(final),aid))
         if 'monitor_enabled' in data or 'monitor_threshold_cents' in data:
             enabled_monitor=data.get('monitor_enabled')
             threshold=data.get('monitor_threshold_cents')

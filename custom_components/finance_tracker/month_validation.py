@@ -48,19 +48,27 @@ def validate_month_report(hass, month, connection=None):
         categories={r['id']:r['kind'] for r in db.execute('SELECT id,kind FROM ft_categories')} if _exists(db,'ft_categories') else {}
         transactions=[dict(r) for r in db.execute('SELECT * FROM ft_transactions WHERE booked>=? AND booked<? AND voided=0',(first.isoformat(),end.isoformat()))]
         tx_ids={t['id'] for t in transactions}
+        # A credit with deductions equal to its gross has a legitimate zero net.
+        zero_credits={r[0] for r in db.execute('''SELECT i.transaction_id FROM ft_interest_credits i
+            JOIN ft_transactions t ON t.id=i.transaction_id
+            WHERE t.booked>=? AND t.booked<? AND t.kind='income' AND t.amount_cents=0
+            AND i.capital_tax_cents+i.solidarity_cents+i.church_cents>0''',
+            (first.isoformat(),end.isoformat()))} if _exists(db,'ft_interest_credits') else set()
         for t in transactions:
             if t['account_id'] not in account_ids:
                 emit('BK-01','error','Buchung verweist auf unbekanntes Konto',transaction_id=t['id'],account_id=t['account_id'])
-            if t['kind'] not in ('income','expense','transfer') or t['amount_cents']==0 or (t['kind']=='income' and t['amount_cents']<0) or (t['kind']=='expense' and t['amount_cents']>0):
+            if t['kind'] not in ('income','expense','transfer') or (t['amount_cents']==0 and t['id'] not in zero_credits) or (t['kind']=='income' and t['amount_cents']<0) or (t['kind']=='expense' and t['amount_cents']>0):
                 emit('BK-02','error','Ungültiger Buchungstyp oder Betrag',transaction_id=t['id'])
             if not t['category_id'] and t['kind']!='transfer':
                 emit('BK-03','warning','Buchung ohne Kategorie',transaction_id=t['id'])
-            elif t['category_id'] and (t['category_id'] not in categories or categories[t['category_id']]!=t['kind']):
+            elif t['category_id'] and (t['category_id'] not in categories or categories[t['category_id']]!=('saving_transfer' if t['kind']=='transfer' else t['kind'])):
                 emit('BK-01','error','Ungültige Buchungskategorie',transaction_id=t['id'])
         # Include counterpart legs outside the requested month to identify split-month transfers.
         transfer_ids={t['transfer_id'] for t in transactions if t['kind']=='transfer' and t['transfer_id']}
         for transfer_id in transfer_ids:
             legs=[dict(r) for r in db.execute('SELECT * FROM ft_transactions WHERE transfer_id=? AND voided=0',(transfer_id,))]
+            if len(legs)==2 and legs[0]['category_id']!=legs[1]['category_id']:
+                emit('UB-05','error','Umbuchung hat unterschiedliche Kategorien',transfer_id=transfer_id)
             if len(legs)!=2 or any(t['kind']!='transfer' for t in legs):
                 emit('UB-01','error','Umbuchung hat nicht genau zwei aktive Seiten',transfer_id=transfer_id)
                 continue
@@ -203,7 +211,7 @@ def validate_month_report(hass, month, connection=None):
         ready=counts['error']==0 and counts['not_checkable']==0
         closed = bool(account_results) and all(a['closed_at'] for a in account_results)
         result = monthly_result(db,month,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")},planned=False) if closed else None
-        return {'balance_result':result,'validation_revision':'4.5.0-dev.12','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+        return {'balance_result':result,'validation_revision':'4.6.0','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
 
 
 def owner_summaries(accounts, transactions, findings, db):

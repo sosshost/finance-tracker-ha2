@@ -77,6 +77,43 @@ class DesignPreferences:
         key = "finance_tracker_profile" if profile else "finance_tracker_design"
         return Store(self.hass, 1, f"{key}_{user_id}")
 
+    async def filters(self, user_id, data=None):
+        """Keep filters separate from design data and the financial database."""
+        if not re.fullmatch(r"[0-9a-fA-F]+", user_id):
+            raise ValueError("Ungültige Benutzerkennung.")
+        store = Store(self.hass, 1, f"finance_tracker_filters_{user_id}")
+        async with self._locks.setdefault(user_id, asyncio.Lock()):
+            if data is None:
+                return await store.async_load() or {}
+            clean = {}
+            for key in ("accounts", "categories"):
+                values = data.get(key, [])
+                if not isinstance(values, list) or len(values) > 5000 or any(
+                    not isinstance(v, str) or not 0 < len(v) <= 512 for v in values
+                ):
+                    raise ValueError("Ungültige Filterliste.")
+                clean[key] = list(dict.fromkeys(values))
+            for key in ("missing", "explicit"):
+                if not isinstance(data.get(key, False), bool):
+                    raise ValueError("Ungültige Auswahl.")
+                clean[key] = data.get(key, False)
+            if "periods" in data:
+                periods = data["periods"]
+                if not isinstance(periods, dict) or not isinstance(periods.get("months"), list):
+                    raise ValueError("Ungültige Monate.")
+                months = periods["months"]
+                anchor = periods.get("anchor")
+                if len(months) > 12 or any(not isinstance(m, str) or not re.fullmatch(
+                    r"[0-9]{4}-(0[1-9]|1[0-2])", m) for m in [anchor, *months]):
+                    raise ValueError("Ungültiger Zeitraum.")
+                clean["periods"] = {"months": sorted(set(months)), "anchor": anchor}
+            if "year" in data:
+                if type(data["year"]) is not int or not 1900 <= data["year"] <= 9999:
+                    raise ValueError("Ungültiges Jahr.")
+                clean["year"] = data["year"]
+            await store.async_save(clean)
+            return clean
+
     async def _read_design(self, user_id):
         data = await self._store(user_id).async_load()
         if data is None:
@@ -97,12 +134,17 @@ class DesignPreferences:
             if any(design[key] != DEFAULTS[key] for key in COLOR_KEYS):
                 custom = {key: design[key] for key in DEFAULTS}
             store = self._store(user_id, profile=True)
+            # Older clients omit the title preference when saving colors.
+            previous = await store.async_load() if not save or isinstance(data, dict) and "card_title" not in data else None
+            if save and isinstance(data, dict) and isinstance(previous, dict):
+                data = {"card_title": previous.get("card_title", "inside"), **data}
             if not save:
-                data = await store.async_load()
+                data = previous
                 if data is None:
                     data = {"profile": "custom" if custom else "elegant", "font": design["font"]}
             if (not isinstance(data, dict) or not {"profile", "font"}.issubset(data)
-                    or not set(data).issubset({"profile", "font", "card_shadow", "button_shadow", "card_shadow_intensity", "button_shadow_intensity", "shadow_scale"})
+                    or not set(data).issubset({"profile", "font", "card_title", "card_shadow", "button_shadow", "card_shadow_intensity", "button_shadow_intensity", "shadow_scale"})
+                    or data.get("card_title", "inside") not in ("inside", "frame")
                     or not isinstance(data["profile"], str) or data["profile"] not in PROFILES
                     or not isinstance(data["font"], str) or data["font"] not in FONTS
                     or any(type(data[key]) is not bool for key in ("card_shadow", "button_shadow") if key in data)
@@ -118,6 +160,7 @@ class DesignPreferences:
             if data.get("shadow_scale") != 2:
                 data["card_shadow_intensity"] /= 2
                 data["button_shadow_intensity"] /= 2
+            data = {**data, "card_title": data.get("card_title", "inside")}
             data["shadow_scale"] = 2
             data["card_shadow"] = data["card_shadow_intensity"] > 0
             data["button_shadow"] = data["button_shadow_intensity"] > 0

@@ -10,15 +10,9 @@ Object.assign(p,{historyOwner:'Gemeinsam',historyAccount:'',data:{accounts:[{id:
 p.owner=a=>a.owner||p.data.accounts.find(x=>x.id===a.id)?.owner||'';
 p.bank=a=>a.bank||'';p.accountLabel=a=>a.name||'';
 let html=p.historyFilters();
-assert.match(html,/value="a"/);assert.doesNotMatch(html,/value="b"/);
-assert.match(html,/Ohne Bankangabe · Beispielkonto mit langem Namen/);
+assert.doesNotMatch(html,/select|history-category|Einzelkategorie/);
 assert.equal(p.historyMatches(['a']),true);assert.equal(p.historyMatches(['b']),false);
 p.historyAccount='a';assert.equal(p.historyMatches(['b','a']),true);assert.equal(p.historyMatches(['b']),false);
-p.historyOwner='';p.historyAccount='';html=p.historyFilters();assert.match(html,/value="a"/);assert.match(html,/value="b"/);
-assert.match(source,/grid-template-columns:minmax\(0,3fr\) minmax\(0,5fr\)/);
-assert.match(source,/-webkit-line-clamp:2/);
-assert.match(source,/height:40px;min-height:40px;max-height:40px/);
-assert.match(source,/orientation:landscape.*max-height:500px.*height:36px;min-height:36px;max-height:36px/);
-assert.match(source,/trigger\.title=label\.textContent/);
-assert.match(source,/trigger\.setAttribute\('aria-description',label\.textContent\)/);
+p.historyOwner='';p.historyAccount='';assert(p.historyMatches(['b']));
+assert.match(source,/FTFilters.*matches/);
 console.log('Buchungshistorie: Filterlogik und Darstellungsregeln OK');

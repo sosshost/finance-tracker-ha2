@@ -32,4 +32,32 @@ class Tests(unittest.TestCase):
   meta.action(self.hass,'save',dict(account_id='b',account_type='Tagesgeld',favorite=True))
   row=next(x for x in meta.action(self.hass,'list',{})['accounts'] if x['account_id']=='b')
   self.assertEqual((row['monitor_enabled'],row['monitor_threshold_cents'],row['favorite']),(True,12345,1))
+ def test_inflow(self):
+  data=dict(account_id='b',account_type='Tagesgeld',inflow_enabled=True,inflow_goal=10000,inflow_days=3,inflow_final=True)
+  meta.action(self.hass,'save',data)
+  with self.assertRaises(exc.HomeAssistantError):meta.action(self.hass,'save',dict(data,inflow_goal=0))
+  self.save('b',False,0)
+  with sqlite3.connect(self.hass.config.path('finance/household_v2.db')) as db:
+   db.row_factory=sqlite3.Row
+   db.executemany("INSERT INTO ft_transactions VALUES('x',?,'b',?,'',?,?)",[
+    ('2026-12-01',5000,'income',0),('2026-12-28',4000,'transfer',0),
+    ('2026-12-28',-4000,'transfer',0),('2026-12-28',3000,'income',1),
+    ('2026-11-30',500,'income',0),('2026-12-29',999,'income',0)])
+   def due(day):
+    report=liq.forecast(db,day)
+    return [r for r in liq.pending(self.hass,report) if 'phase' in r]
+   self.assertFalse(due(date(2026,12,27)))
+   row,=due(date(2026,12,28))
+   self.assertEqual(row['received'],9000)
+   self.assertIn('10,00 €',liq.message(row,{'as_of':'2026-12-28'})['nachricht'])
+   liq.mark_attempted(self.hass,row,'2026-12-28')
+   self.assertFalse(due(date(2026,12,29)))
+   last,=due(date(2026,12,31))
+   self.assertEqual((last['phase'],last['received']),('final',9999))
+   db.execute("INSERT INTO ft_transactions VALUES('z','2026-12-31','b',1,'','income',0)")
+   self.assertFalse(due(date(2026,12,31)))
+   self.assertEqual(due(date(2027,1,28))[0]['received'],0)
+   self.assertEqual(due(date(2028,2,29))[0]['phase'],'final')
+   db.execute("UPDATE ft_account_meta SET inflow_days=0,inflow_final=0")
+   for d in (26,29):self.assertFalse(due(date(2028,2,d)))
 if __name__=='__main__':unittest.main(verbosity=2)

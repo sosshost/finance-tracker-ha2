@@ -8,6 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 from homeassistant.exceptions import HomeAssistantError
 from .finance_planning import read_planning
+from .booking_guard import intent_key, receipt
+from .closing_balance import closing_progress
 from .ledger import now, validate_day, validate_month, Ledger
 from .plan_actual import SCHEMA as PLAN_ACTUAL_SCHEMA, _plan_meta
 from .interest import mapped_position
@@ -37,11 +39,10 @@ def _released(db,month):
         return False
     return bool(r and r['status']=='released')
 
-def _sources(hass,month):
-    month=validate_month(month)
-    planning=read_planning(hass.config.path('finance/household_v2.db'),month)
+def _sources(db,month):
+    planning=read_planning(db,month,scope="rows")
     # Ignore aggregate household estimates, calculated rows and zeros.
-    return [r for r in planning['rows'] if r['kind'] in ('income','expense','saving_transfer')
+    return [r for r in planning["rows"] if r['kind'] in ('income','expense','saving_transfer')
             and r.get('amount_cents') is not None and r['amount_cents'] != 0]
 
 
@@ -80,10 +81,11 @@ def list_proposals(hass,month):
     month=validate_month(month)
     interest = {"open": [], "confirmed": []}
     with _db(hass) as db:
+        db.execute('BEGIN')
         if not _released(db,month):
             return {'month':month,'released':False,'proposals':[],'accounts':[],
                     'interest':interest,'note':'Buchungsvorschläge werden erst nach Freigabe des Monatsplans angezeigt.'}
-        rows=_sources(hass,month)
+        rows=_sources(db,month)
         decisions={(r['source_name'],r['kind']):dict(r) for r in db.execute(
             'SELECT * FROM ft3_proposal_decisions WHERE month=?',(month,))}
         mapped={(r['source_name'],r['source_kind']):r['category_id'] for r in db.execute(
@@ -140,22 +142,30 @@ def decide(hass,data,actor=None):
     action=str(data.get('action',''))
     if action not in ('confirm','skip','reopen') or kind not in ('expense','income','saving_transfer'):
         raise HomeAssistantError('Ungültige Entscheidung')
-    with _db(hass) as gate:
-        if not _released(gate,month):raise HomeAssistantError('Monatsplan ist nicht freigegeben')
-    matches=[r for r in _sources(hass,month) if r['name']==source_name and r['kind']==kind]
-    if len(matches)!=1:
-        raise HomeAssistantError('Planposition nicht eindeutig oder nicht vorhanden')
-    row=matches[0]
-    position_id=row.get('position_id')
     with _db(hass) as db:
         db.execute('BEGIN IMMEDIATE')
+        if action=='confirm' and 'request_id' in data:
+            saved=receipt(db,intent_key(actor,data),'proposal_confirm',data)
+            if saved:
+                return saved
+        if closing_progress(db,month)[0]:
+            raise HomeAssistantError('Monat bereits abgeschlossen. Bitte zuerst den Monatsabschluss aufheben.')
         if not _released(db,month):raise HomeAssistantError('Monatsplan ist nicht freigegeben')
+        matches=[r for r in _sources(db,month) if r['name']==source_name and r['kind']==kind]
+        if len(matches)!=1:
+            raise HomeAssistantError('Planposition nicht eindeutig oder nicht vorhanden')
+        row=matches[0]
+        position_id=row.get('position_id')
         if _interest_mapped(db, month, position_id):
             raise HomeAssistantError('Diese Planposition wird über die Zinsgutschrift geprüft und bestätigt')
         old=db.execute('SELECT status,transaction_id FROM ft3_proposal_decisions WHERE month=? AND source_name=? AND kind=?',
                        (month,source_name,kind)).fetchone()
         actual_before=_actual_for_position(db,month,position_id)
         planned_abs=abs(int(row['amount_cents']))
+        if 'expected_actual_cents' in data and (
+                data['expected_actual_cents']!=actual_before or data.get('position_id')!=position_id
+                or data.get('expected_plan_cents')!=planned_abs or (old and old['status']=='skipped' and action=='confirm')):
+            raise HomeAssistantError('Vorschlag inzwischen geändert. Bitte neu laden und den Restbetrag prüfen.')
         if action=='reopen':
             if actual_before:
                 raise HomeAssistantError('Position hat bereits Ist-Zuordnungen und kann nicht als entfallen wieder geöffnet werden')
@@ -190,11 +200,13 @@ def decide(hass,data,actor=None):
             description=str(data.get('description') or source_name).strip()
             if not description or len(description)>240: raise HomeAssistantError('Ungültige Beschreibung')
             if kind=='saving_transfer':
+                category_id=data.get('category_id') or None
+                ledger._validate_category(db,category_id,'saving_transfer')
                 transfer_id=uuid4().hex
                 transaction_id=uuid4().hex
                 for tid, aid, signed in ((transaction_id,account_id,-amount),(uuid4().hex,target_id,amount)):
                     db.execute('INSERT INTO ft_transactions VALUES(?,?,?,?,?,?,?,?,?,0)',
-                               (tid,booked,aid,None,'transfer',signed,description,transfer_id,now()))
+                               (tid,booked,aid,category_id,'transfer',signed,description,transfer_id,now()))
                     ledger.record_creator(db,tid)
                 if position_id:
                     db.execute('INSERT INTO ft4_plan_actual_links VALUES(?,?,?,?,?,?)',
@@ -229,9 +241,14 @@ def decide(hass,data,actor=None):
                    (month,source_name,kind,decision_status,transaction_id,now()))
         actual_after=_actual_for_position(db,month,position_id)
         effective_status='confirmed' if actual_after>=planned_abs and planned_abs>0 else ('skipped' if action=='skip' and actual_after==0 else 'open')
-        ledger._audit(db,'proposal_'+action,{'month':month,'source_name':source_name,'kind':kind,
+        result={'status':effective_status,'transaction_id':transaction_id,
+                'actual_cents':actual_after,'remaining_cents':max(0,planned_abs-actual_after)}
+        payload={'month':month,'source_name':source_name,'kind':kind,
             'transaction_id':transaction_id,'booking_kind':booking_kind if action=='confirm' else None,
             'planned_cents':row['amount_cents'],'actual_before_cents':actual_before,'actual_after_cents':actual_after,
-            'remaining_after_cents':max(0,planned_abs-actual_after)})
-        return {'status':effective_status,'transaction_id':transaction_id,
-                'actual_cents':actual_after,'remaining_cents':max(0,planned_abs-actual_after)}
+            'remaining_after_cents':result['remaining_cents']}
+        if action=='confirm':
+            ledger.audit_booking(db,'proposal_confirm',data,payload,result)
+        else:
+            ledger._audit(db,'proposal_'+action,payload)
+        return result

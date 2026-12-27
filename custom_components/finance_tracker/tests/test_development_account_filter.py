@@ -101,6 +101,36 @@ class Tests(unittest.TestCase):
    self.assertEqual(data['account_filter_revision'],1)
    self.assertTrue(any(r['period']=='2027-01' and r['account_groups'] for r in data['category_trends']))
    self.assertEqual(before,path.read_bytes())
+ def test_scoped_navigation_reads(self):
+  from tempfile import TemporaryDirectory
+  from unittest.mock import patch
+  self.db.executescript("""
+   CREATE TABLE ft3_periods(period TEXT,status TEXT);
+   CREATE TABLE ft3_balance_snapshots(position_id TEXT,period TEXT,balance_cents INT,source_cell TEXT);
+   CREATE TABLE ft3_plan_exclusions(month TEXT,position_id TEXT);
+   INSERT INTO ft3_plan_exclusions VALUES ('2026-12','u');
+   INSERT INTO ft3_periods VALUES ('2026-12','planned');
+  """)
+  with TemporaryDirectory() as tmp:
+   path=pathlib.Path(tmp)/'views.db'
+   with sqlite3.connect(path) as disk:self.db.backup(disk)
+   before=path.read_bytes()
+   for month,previous in [('2026-12','2026-11'),('2027-01','2026-12'),('2027-02','2027-01')]:
+    full=fp.read_planning(path,month)
+    with patch.object(fp,'account_trends',side_effect=AssertionError('unexpected chart calculation')), \
+         patch.object(fp,'stock_forecast_inputs',side_effect=AssertionError('unexpected forecast')):
+     with patch.object(fp,'planning_rows',side_effect=AssertionError('unexpected position read')):
+      periods=fp.read_planning(path,month,'periods')
+     self.assertEqual(periods,{k:full[k] for k in ('month','periods','released_plan_months')})
+     self.assertEqual(periods['released_plan_months'],['2026-12'])
+     self.assertEqual(fp.read_planning(path,month,'rows'),{'month':month,'rows':full['rows']})
+     compact=fp.read_planning(path,month,'month')
+     for key in ('month','periods','released_plan_months','balance_revision','totals_cents','rows','balances'):
+      self.assertEqual(compact[key],full[key])
+     self.assertEqual(compact['balance_results'],[r for r in full['balance_results'] if r['period'] in (month,previous)])
+   with self.assertRaises(ValueError):fp.read_planning(path,'2026-13','periods')
+   self.assertEqual(before,path.read_bytes())
+
  def test_endpoint_forecast_rollup(self):
   # Stub the HA registration dependencies, not the forecast assembly.
   ha=types.ModuleType('homeassistant');components=types.ModuleType('homeassistant.components');components.websocket_api=types.SimpleNamespace()

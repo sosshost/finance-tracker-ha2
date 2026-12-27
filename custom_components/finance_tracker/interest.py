@@ -711,6 +711,7 @@ def _confirm(db, ledger, data, today):
         booked = validate_day(row.get("booked"))
         if not target["opening_date"] <= booked <= today.isoformat():
             raise HomeAssistantError("Wertstellungsdatum liegt vor der Kontoeröffnung oder in der Zukunft")
+        ledger._ensure_open(db, booked, [target["id"]])
         # Explicit active-range check protects confirmations if an interval has
         # changed or the proposed days are already in a differently grouped batch.
         if db.execute("""SELECT 1 FROM ft_interest_credits i JOIN ft_transactions t ON t.id=i.transaction_id

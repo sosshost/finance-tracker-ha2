@@ -16,6 +16,15 @@ const settings=Object.keys(window.FTDesign.profiles).map(profile=>({...window.FT
 settings.push({...window.FTDesign.defaults,profile:'custom',custom:custom('#fefefe','#101728')},{...window.FTDesign.defaults,profile:'custom',custom:custom('#151515','#f6eeee')});
 for(const [i,prefs] of settings.entries()){
  const theme=window.FTDesign.themeFor(prefs),bg=prefs.profile==='custom'?theme.card:theme.card2,min=prefs.profile==='contrast'?7:4.5;
+ for(const card_title of ['inside','frame']){
+  const vars={},element={style:{setProperty:(k,v)=>vars[k]=v},dataset:{}};
+  window.FTDesign.paint(element,{...prefs,card_title});
+  const bg=vars['--ft-title-bg'],ink=vars['--ft-title-ink'];
+  assert.match(bg,/^#[a-f0-9]{6}$/i);
+  assert(ratio(ink,bg)>=min,prefs.profile+' '+card_title);
+  assert.equal(vars['--ft-title-case'],card_title==='inside'?'uppercase':'none');
+  if(card_title==='frame')assert(ratio(vars['--ft-title-edge'].split(' ').pop(),bg)>=3);
+ }
  window.FTDesign.current=prefs;
  for(const n of [3,12]){
   h.trendMonths=new Set(months.slice(0,n));const html=h.monthlyBalanceMarkup();

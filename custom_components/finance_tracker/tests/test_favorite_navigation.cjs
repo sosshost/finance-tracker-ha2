@@ -7,7 +7,7 @@ const history={replaceState(_a,_b,p){location.pathname=p},pushState(_a,_b,p){loc
 const window={addEventListener(n,f){(listeners[n]??=[]).push(f)},dispatchEvent(e){for(const f of listeners[e.type]||[])f(e)}};
 class HTMLElement{constructor(){this.isConnected=true;this.style={};this.parentNode=null}append(el){el.parentNode=this}remove(){this.parentNode=null}}
 const customElements={get:n=>definitions[n],define:(n,v)=>definitions[n]=v};
-const document={createElement(){const core={active:'ledger',ready:true,selectCalls:[],setAttribute(){},remove(){},_applyFavorite(f){this.favorite=f;this[f.view+'Subview']=f.sub},selectTab(v){this.active=v;this.displayedSubview=this[v+'Subview'];this.selectCalls.push(v)}};instances.push(core);return core}};
+const document={createElement(){const core={active:'ledger',ready:true,selectCalls:[],setAttribute(){},remove(){},_applyFavorite(f){this.favorite=f;this[f.view+'Subview']=f.sub},_restoreNativeView(v){this.selectTab(v)},selectTab(v){this.active=v;this.displayedSubview=this[v+'Subview'];this.selectCalls.push(v)}};instances.push(core);return core}};
 class CustomEvent{constructor(type,options){this.type=type;this.detail=options?.detail}}
 const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
 const context={HTMLElement,customElements,document,window,history,location,CustomEvent,localStorage,tag:'test-core',Object};vm.createContext(context);vm.runInContext(src.slice(start,end),context);

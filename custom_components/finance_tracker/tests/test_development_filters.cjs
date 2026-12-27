@@ -9,7 +9,7 @@ timeline:[{period:'2026-12',kind:'income',amount:10000},{period:'2026-12',kind:'
 account_trends:{accounts:['a','b'].map((id,i)=>({id,name:'Konto '+id,owner:'Test',bank:'Bank',active:true,points:[{period:'2026-11',balance_cents:(i+1)*10000,source:'Abschluss'}]}))},
 interest_income:{'2026-12':{adjustment_cents:100,accounts:{a:{adjustment_cents:100}}}},closing_differences_by_account:{'2026-11':{a:20,b:30}},closing_differences:{'2026-11':50},
 stock_forecast:{'2026-12':{value:35000,count:2}},stock_forecast_by_account:{'2026-12':{a:{value:15000,count:1,income:5000},b:{value:20000,count:1}}}};
-let html=p.developmentFilters();assert.equal((html.match(/aria-expanded="false"/g)||[]).length,2);assert.equal((html.match(/data-dev-filter-body="[^"]+" hidden/g)||[]).length,2);
+let html=p.developmentFilters();assert.equal((html.match(/data-dev-filter="[^"]+"[^>]*aria-expanded="false"/g)||[]).length,2);assert.equal((html.match(/data-dev-filter-body="[^"]+" hidden/g)||[]).length,2);
 assert(p.devCard('categories','Kategorieentwicklung','body').includes('<legend>Kategorieentwicklung</legend>'));assert(!p.devCard('monthly','Monatsbilanz','body').includes('hidden'));
 assert.equal(p.balanceSelection().totals.income,20100);assert.equal(p.balanceAccountTotals().get('2026-12').value,35000);
 p.accountTrendHidden.add('b');p.unassignedTrendHidden=true;assert.equal(p.balanceSelection().totals.income,20100);assert.equal(p.balanceSelection().totals.expense,0);
@@ -21,4 +21,17 @@ p.accountTrendHidden.add('a');p.unassignedTrendHidden=true;assert.equal(p.balanc
 p.accountTrendHidden.clear();p.unassignedTrendHidden=false;assert.equal(p.balanceSelection().totals.expense,-6700);
 p.devOpen.add('accounts');html=p.developmentFilters();assert(html.includes('data-dev-filter-body="accounts" >'));assert(html.includes('data-dev-filter-body="months" hidden'));
 p.section='annual';p._annualMonths=new Set(['2026-12']);p._annualYear=2026;p._annualPage=2;assert(!p.trendSelection().includes('Kontenauswahl'));
+assert.match(html,/data-owner-expand="Test"[^>]+aria-expanded="false"/);
+assert.match(html,/id="ft-owner-accounts-0"[^>]+hidden/);
+p.openAccountOwners.add('Test');
+p.accountTrendHidden.add('a');
+html=p.accountSelection();
+assert.match(html,/data-owner-visibility="Test" aria-pressed="mixed"/);
+assert.match(html,/data-owner-expand="Test"[^>]+aria-expanded="true"/);
+assert.match(html,/<small>1\/2<\/small>/);
+assert(!html.match(/id="ft-owner-accounts-0"[^>]+hidden/));
+p.accountTrendHidden.add('b');
+assert.match(p.accountSelection(),/data-owner-visibility="Test" aria-pressed="false"/);
+p.accountTrendHidden.clear();
+assert.match(p.accountSelection(),/data-owner-visibility="Test" aria-pressed="true"/);
 console.log('PASS: collapsed filters, permanent cards, account/filter sums, forecast, differences, unassigned/empty/all, chart content, annual independence');

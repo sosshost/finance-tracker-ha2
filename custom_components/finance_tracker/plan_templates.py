@@ -1,6 +1,7 @@
 """Explicit-month planning templates; no automatic cash postings."""
 import sqlite3
 from uuid import uuid4
+from .closing_balance import closing_progress
 from .ledger import validate_month, now
 from .direct_debit import SCHEMA as DEBIT_SCHEMA, _validate as validate_debit
 from .finance_planning import read_planning
@@ -65,13 +66,15 @@ def months_check(months):
 
 def verify(db,kind,category_id,account_id):
  if kind not in ('income','expense','saving_transfer'):raise HomeAssistantError('Unbekannte Vorlagenart')
- if kind=='saving_transfer' and category_id:raise HomeAssistantError('Umbuchungen haben keine Einnahme-/Ausgabenkategorie')
  if category_id and not db.execute('SELECT 1 FROM ft_categories WHERE id=? AND kind=?',(category_id,kind)).fetchone():raise HomeAssistantError('Kategorie passt nicht zur Buchungsart')
+ if kind=='saving_transfer' and category_id and db.execute('SELECT 1 FROM ft_category_archive WHERE id=?',(category_id,)).fetchone():
+  raise HomeAssistantError('Bitte eine aktive Umbuchungskategorie wählen')
  if account_id and not db.execute('SELECT 1 FROM ft_accounts WHERE id=? AND active=1',(account_id,)).fetchone():raise HomeAssistantError('Ungültiges Konto')
 
 def action(hass,op,data):
  import json
  with connect(hass) as db:
+  db.execute('BEGIN' if op in ('list','source') else 'BEGIN IMMEDIATE')
   if op=='list':
    templates=[]
    for r in db.execute('SELECT * FROM ft3_templates WHERE deleted=0 ORDER BY kind,name COLLATE NOCASE'):
@@ -84,7 +87,7 @@ def action(hass,op,data):
    if month not in available:
     if op=='source':return {'months':available,'month':month,'positions':[]}
     raise HomeAssistantError('Nur vorhandene Monatsentwürfe oder freigegebene Pläne können als Quelle dienen')
-   snapshot=read_planning(hass.config.path('finance/household_v2.db'),month)
+   snapshot=read_planning(db,month,scope='rows')
    cats={r['position_id']:r['category_id'] for r in db.execute('SELECT position_id,category_id FROM ft3_plan_categories WHERE month=?',(month,))}
    accounts={r['position_id']:r['account_id'] for r in db.execute('SELECT position_id,account_id FROM ft3_plan_accounts WHERE month=?',(month,))}
    mapping={(r['source_name'],r['source_kind']):r['category_id'] for r in db.execute('SELECT source_name,source_kind,category_id FROM ft3_category_mapping')}
@@ -159,9 +162,18 @@ def action(hass,op,data):
     # force the source name, kind or other source metadata onto the template.
     p=db.execute('SELECT id FROM ft3_positions WHERE id=?',(pos,)).fetchone()
     if not p:raise HomeAssistantError('Quellposition nicht gefunden')
-   existing=db.execute('SELECT id,deleted FROM ft3_templates WHERE id=?',(ident,)).fetchone()
+   existing=db.execute('SELECT id,deleted,kind,name FROM ft3_templates WHERE id=?',(ident,)).fetchone()
    if existing and existing['deleted']:raise HomeAssistantError('Gelöschte Vorlage kann nicht überschrieben werden')
    if existing:
+    # Plan items retain values, but join their kind and name from the template.
+    used=db.execute('SELECT 1 FROM ft3_template_plan_items WHERE template_id=? LIMIT 1',(ident,)).fetchone()
+    if used and kind!=existing['kind']:
+     raise HomeAssistantError('Buchungsart ist in Monatsplänen verwendet. Bitte eine neue Vorlage anlegen.')
+    if used and name!=existing['name'] and db.execute("SELECT 1 FROM sqlite_master WHERE name='ft3_proposal_decisions'").fetchone():
+     if db.execute("""SELECT 1 FROM ft3_proposal_decisions d JOIN ft3_template_plan_items i ON i.month=d.month
+                      WHERE i.template_id=? AND d.source_name IN (?,?) AND d.kind=? LIMIT 1""",
+                   (ident,existing['name'],name,kind)).fetchone():
+      raise HomeAssistantError('Name gehört zu einer Vorschlagsentscheidung. Bitte eine neue Vorlage anlegen.')
     old_debit=db.execute('SELECT * FROM ft5_debit_templates WHERE template_id=?',(ident,)).fetchone()
     if old_debit and old_debit['enabled'] and 'debit_enabled' not in data and (aid!=old_debit['account_id'] or (to_id or None)!=old_debit['to_account_id']):
      raise HomeAssistantError('Lastschrift bei Änderung des Kontos ausdrücklich prüfen und speichern')
@@ -188,7 +200,7 @@ def action(hass,op,data):
    applied=[];skipped=[]
    for month in months:
     p=db.execute('SELECT status FROM ft3_plan_months WHERE month=?',(month,)).fetchone()
-    if not p or p['status']!='draft':skipped.append(month);continue
+    if not p or p['status']!='draft' or closing_progress(db,month)[0]:skipped.append(month);continue
     # Keep template identity and its latest master data even when the
     # template was originally imported from a planning source row.
     existing_item=db.execute('SELECT customized FROM ft3_template_plan_items WHERE month=? AND template_id=?',(month,tid)).fetchone()
@@ -238,7 +250,11 @@ def action(hass,op,data):
    for m in scopes:
     if m<=month:continue
     st=db.execute('SELECT status FROM ft3_plan_months WHERE month=?',(m,)).fetchone()
-    if not st or st['status']!='draft':skipped.append(m);continue
+    if not st or st['status']!='draft' or closing_progress(db,m)[0]:skipped.append(m);continue
+    if any(db.execute('SELECT 1 FROM sqlite_master WHERE name=?',(table,)).fetchone()
+           and db.execute('SELECT 1 FROM '+table+' WHERE month=? AND position_id=?',(m,source)).fetchone()
+           for table in ('ft4_plan_actual_links','ft_interest_plan','ft5_debit_runs')):
+     skipped.append(m);continue
     if source.startswith('tpl:'):
      row=db.execute('SELECT customized FROM ft3_template_plan_items WHERE month=? AND template_id=?',(m,source[4:])).fetchone()
      if not row:skipped.append(m);continue

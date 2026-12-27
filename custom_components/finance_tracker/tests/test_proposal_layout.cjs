@@ -40,7 +40,7 @@ console.log('Buchungsvorschläge: Status, Beträge, Aktionen und Hilfetext OK');
  assert(display.includes('data-proposal-edit="Sparrate"'));
  assert(!display.includes('data-proposal-edit="Amazon Music"'));
  assert.match(display,/data-proposal-tab="transfer" aria-selected="true"/);
- assert.match(display,/data-proposal-status="open"[^>]*>Offen \(1\)/);
+ assert.match(display,/data-proposal-status="open"[^>]*>Zu prüfen \(1\)/);
  proposals.push({source_name:'Unbekannt',kind:'future_type',status:'open',planned_cents:100,actual_cents:0,remaining_cents:100});p.proposalKindTab='expense';p.render();assert(p.shadowRoot.innerHTML.includes('Weitere Positionen · Art nicht zugeordnet'));assert(p.shadowRoot.innerHTML.includes('data-proposal-edit="Unbekannt"'));
  p.proposalKindTab='transfer';
  const nodes=['expense','income','transfer'].map(id=>({dataset:{proposalTab:id},events:{},addEventListener(k,f){this.events[k]=f},focus(){this.focused=true}}));

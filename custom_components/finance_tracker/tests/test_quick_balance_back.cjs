@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const classes=new Map(),window={addEventListener(){}};
+const location={pathname:'/dashboard-finanzen/monatsuebersicht',search:'',hash:''};
+const states=[{ha:'original'}];let index=0,app;
+const history={get state(){return states[index]},replaceState(s){states[index]=s},pushState(s){states.splice(++index);states[index]=s},back(){if(index>0){index--;app._handlePop({state:states[index]});}}};
+const context=vm.createContext({window,location,history,console,HTMLElement:class{},customElements:{get:k=>classes.get(k),define:(k,v)=>classes.set(k,v)},Date,Set,Map,Event:class{},queueMicrotask:fn=>fn()});
+for(const f of ['unified','entrypoint'])vm.runInContext(fs.readFileSync(__dirname+'/../panel/'+f+'.js','utf8'),context);
+const month=new Date().toLocaleDateString('sv-SE').slice(0,7),account={id:'a',active:1};
+const proto=classes.get('finance-tracker-panel-v452').prototype;
+const calls=[],answers=[];
+let choice='yes',cancelled=0,alerts=[];
+const ledger=Object.assign(Object.create(proto),{month,tab:'balances',_ledgerRefreshSeq:1,data:{closings:[],closing_drafts:[]},owner:()=>'Familie',bank:()=>'Bank',accountLabel:()=>'Giro',api:async(op,data)=>calls.push({op,data}),refresh:async function(keep){const saved=calls.at(-1)?.data;calls.push({keep});if(saved)this.data.closing_drafts=[{account_id:saved.account_id,actual_cents:saved.actual_cents}];},openBalanceBookings:()=>cancelled++});
+window.FTDialog={choose:async()=>choice,prompt:async()=>answers.shift(),alert:async(t,m)=>alerts.push([t,m])};
+(async()=>{
+ answers.push('1.234,56');await ledger.openBalanceAction(account);
+ assert.equal(calls[0].op,'save_closing_draft');assert.equal(calls[0].data.actual_cents,123456);assert.equal(calls[0].data.expected_actual_cents,null);assert.equal(calls[1].keep,true);
+ calls.length=0;ledger.data.closing_drafts=[{account_id:'a',actual_cents:123456}];answers.push('invalid','-12,50');await ledger.openBalanceAction(account);
+ assert.equal(alerts.length,1);assert.equal(calls[0].data.actual_cents,-1250);assert.equal(calls[0].data.expected_actual_cents,123456);
+ calls.length=0;answers.push(null);await ledger.openBalanceAction(account);assert.equal(calls.length,0);
+ choice=null;await ledger.openBalanceAction(account);assert.equal(calls.length,0);assert.equal(cancelled,0);
+ choice='no';await ledger.openBalanceAction(account);assert.equal(cancelled,1);
+ choice='yes';ledger.data.closings=[{account_id:'a'}];await ledger.openBalanceAction(account);assert.equal(cancelled,2);
+ ledger.data.closings=[];window.FTDialog.prompt=async()=>{ledger.month='2099-12';return '55';};await ledger.openBalanceAction(account);assert.equal(calls.length,0);
+ ledger.month=month;
+ const summary=Object.assign(Object.create(proto),{month,monthListReady:true,availablePlanMonths:[month],planActual:{month,positions:[{kind:'expense',plan_cents:400000,actual_cents:410000},{kind:'income',plan_cents:500000,actual_cents:500000}],transactions:[]},proposals:{proposals:[]},esc:String,money:c=>(c/100).toFixed(2)+' €'});
+ window.FTDisplayDate=String;
+ const html=summary.renderMonthSummary?summary.renderMonthSummary({accounts:[],income_cents:530000,expense_cents:450000}):summary.renderSummary({accounts:[],income_cents:530000,expense_cents:450000});
+ assert.match(html,/Monatsendprognose/);assert.match(html,/Prognosedaten nicht verfügbar/);assert.match(html,/800\.00 €/);assert.match(html,/4000\.00 €/);assert.doesNotMatch(html,/500\.00 € über Plan/);
+ // The real selector prefers native modal, then nested picker over editor.
+ const el=(name,parent=null)=>({name,parentElement:parent,closest:()=>null,getClientRects:()=>[1],contains(other){for(let p=other;p;p=p.parentElement)if(p===this)return true;return false;}});
+ const editor=el('editor'),picker=el('picker',editor),native=el('native');
+ const shell=Object.create(classes.get('finance-tracker-unified-panel-v452').prototype);
+ shell.shadowRoot={querySelector:()=>null};
+ shell._visiblePanel=()=>({querySelectorAll:s=>s==='dialog[open]'?[native]:[editor,picker]});
+ assert.equal(shell._topOverlay(),native);
+ shell._visiblePanel=()=>({querySelectorAll:s=>s==='dialog[open]'?[]:[editor,picker]});
+ assert.equal(shell._topOverlay(),picker);
+ let pickedClose=0;picker.querySelector=()=>({disabled:false,click:()=>pickedClose++});assert(shell._cancelOverlay(picker));assert.equal(pickedClose,1);
+ // Same URL back removes only the top dialog, then re-arms for the underlying one.
+ const stack=['editor','picker'];const restored=[];
+ app=Object.assign(Object.create(classes.get('finance-tracker-unified-panel-v452').prototype),{isConnected:true,ready:true,active:'ledger',ledgerSubview:'balances',_historyKey:'owner',shadowRoot:{querySelector:()=>({month})},_topOverlay:()=>stack.at(-1)||null,_cancelOverlay:()=>{stack.pop();return true;},_restoreNavigation:e=>restored.push(e),_syncOverlays(){this._syncBackGuard(this._topOverlay());}});
+ app._syncBackGuard(stack.at(-1));assert.equal(index,1);history.back();assert.deepEqual(stack,['editor']);assert.equal(index,1);history.back();assert.deepEqual(stack,[]);assert.equal(index,0);assert.equal(restored.length,0);
+ stack.push('editor');app._syncBackGuard(stack.at(-1));stack.pop();app._syncBackGuard(null);assert.equal(index,0);assert.equal(restored.length,0);
+ // Navigation across native views restores prior month/subview instead of leaking current session choices.
+ const core=Object.create(classes.get('finance-tracker-unified-panel-v452').prototype),panel={_hass:{},refresh(){this.refreshed=true;}};
+ Object.assign(core,{_historyKey:'x',selectTab(view,opts){this.active=view;assert.equal(opts.native,true);assert.equal(opts.deferRefresh,true);},shadowRoot:{querySelector:()=>panel},renderSubnav(){}});
+ core._restoreNativeView('ledger',{owner:'x',view:'ledger',sub:'balances',month:'2026-11'});assert.equal(core.ledgerSubview,'balances');assert.equal(panel.month,'2026-11');assert(panel.refreshed);
+ core._restoreNativeView('closing',{owner:'x',view:'closing',sub:'checks',month:'2026-10'});assert.equal(panel.view,'checks');
+ console.log('PASS quick capture, zero/negative/conflict token, cancellation, screenshot arithmetic, stacked Back, native restoration');
+})().catch(err=>{console.error(err);process.exit(1)});

@@ -95,7 +95,7 @@ def initialize(hass):
 def summary(hass, month):
     """Aggregate the same monthly category assignments used by the plan editor."""
     path = Path(hass.config.path("finance/household_v2.db"))
-    data = read_planning(path, month)
+    data = read_planning(path, month, scope="rows")
     selected = data["month"]
     with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5) as db:
         db.execute("PRAGMA query_only=ON")

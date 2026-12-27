@@ -119,7 +119,24 @@ def forecast(db, today):
                      'daily':daily,'movements':flows,'undated':undated[aid],
                      'risk':bool(first_breach and causing),'first_breach':first_breach,
                      'causing':causing})
-    return {'as_of':today.isoformat(),'through':end.isoformat(),'accounts':rows,'missing_plan_months':[m for m in months if m not in released],
+    alerts = []
+    remaining_days = ((today.replace(day=28)+timedelta(days=4)).replace(day=1)-today).days-1
+    month = today.isoformat()[:7]
+    for aid, m in meta.items():
+        a = accounts.get(aid)
+        if not m.get('inflow_enabled') or not a or not a['active'] or a['opening_date'] > today.isoformat():
+            continue
+        if not (m['inflow_final'] if remaining_days == 0 else remaining_days <= m['inflow_days']):
+            continue
+        received = db.execute("""SELECT COALESCE(SUM(amount_cents),0) FROM ft_transactions
+            WHERE account_id=? AND voided=0 AND booked BETWEEN ? AND ?
+            AND kind IN ('income','transfer') AND amount_cents>0""",
+            (aid,month+'-01',today.isoformat())).fetchone()[0]
+        if received < m['inflow_goal']:
+            alerts.append(dict(account_id=aid, owner=m.get('owner') or '',
+                account_name=m.get('display_name') or a['name'], bank=m.get('bank') or '',
+                received=received, goal=m['inflow_goal'], phase='final' if not remaining_days else 'early'))
+    return {'inflow_alerts':alerts,'as_of':today.isoformat(),'through':end.isoformat(),'accounts':rows,'missing_plan_months':[m for m in months if m not in released],
             'unresolved':unresolved, 'source':'Finance Tracker – gebuchte Kontostände und freigegebene Planreste'}
 
 
@@ -142,6 +159,13 @@ def _day(value):
 
 
 def message(row, report):
+    if 'phase' in row:
+        title = 'Mindestgeldeingang · ' + ('Monatsende' if row['phase']=='final' else 'Vorwarnung')
+        identity = ' · '.join(filter(None,[row['owner'],row['bank'],row['account_name']]))
+        body = (f"{identity} · Stand {_day(report['as_of'])}\n"
+                f"Gebucht {_money(row['received'])} von {_money(row['goal'])}. "
+                f"Es fehlen {_money(row['goal']-row['received'])}.")
+        return dict(kontoinhaber=row['owner'],titel=title,nachricht=body,push_nachricht=body)
     breach=row['first_breach']
     title='Kontostand: unter '+_money(row['threshold_cents'])+' erwartet'
     identity=' · '.join(x for x in [row['owner'],row['bank'],row['account_name']] if x)
@@ -192,6 +216,10 @@ def pending(hass, report):
             stage=2 if row['minimum_cents']<0 else 1
             if row['risk'] and (old.get('date')!=report['as_of'] or old.get('owner')!=row['owner'] or stage>old.get('stage',0)):
                 out.append(row)
+        for row in report.get('inflow_alerts', []):
+            key = 'inflow:'+row['phase']+':'+row['account_id']
+            if state.get(key,{}).get('date','')[:7] != report['as_of'][:7]:
+                out.append(row)
         return out
 
 
@@ -201,7 +229,10 @@ def mark_attempted(hass, row, today):
         try: state=json.loads(path.read_text(encoding='utf-8'))
         except FileNotFoundError: state={}
         if not isinstance(state,dict): raise ValueError('Ungültiger Kontowarnungsstatus')
-        state[row['account_id']]={'date':today,'owner':row['owner'],'stage':2 if row['minimum_cents']<0 else 1}
+        if 'phase' in row:
+            state['inflow:'+row['phase']+':'+row['account_id']]={'date':today}
+        else:
+            state[row['account_id']]={'date':today,'owner':row['owner'],'stage':2 if row['minimum_cents']<0 else 1}
         path.parent.mkdir(parents=True,exist_ok=True)
         temp=None
         try:
@@ -235,7 +266,7 @@ async def async_check(hass, _now=None):
                     result=await hass.services.async_call('script',ADAPTER,message(row,report),blocking=True,return_response=True)
                     if isinstance(result,dict) and result.get('empfaenger'):
                         await hass.async_add_executor_job(mark_attempted,hass,row,report['as_of'])
-                except Exception:
-                    _LOGGER.exception('Finance Tracker Kontowarnung konnte nicht zugestellt werden')
-        except Exception:
-            _LOGGER.exception('Finance Tracker Kontovorschau fehlgeschlagen')
+                except Exception as exc:
+                    _LOGGER.error('Finance Tracker Kontowarnung konnte nicht zugestellt werden (%s)', type(exc).__name__)
+        except Exception as exc:
+            _LOGGER.error('Finance Tracker Kontovorschau fehlgeschlagen (%s)', type(exc).__name__)

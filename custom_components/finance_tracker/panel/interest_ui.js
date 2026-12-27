@@ -12,7 +12,7 @@
     let text = String(value ?? '').trim().replace(/\s/g, '');
     if (!text && optional) return null;
     if (!text) return 0;
-    if (text.includes(',')) text = text.replace(/\./g, '').replace(',', '.');
+    text = window.FTAmountText(text);
     if (!/^\d+(\.\d{1,2})?$/.test(text)) throw Error('Bitte einen gültigen Eurobetrag eingeben.');
     const result = Math.round(Number(text) * 100);
     if (!Number.isSafeInteger(result) || result > 100_000_000_000) throw Error('Betrag außerhalb des zulässigen Bereichs.');
@@ -501,7 +501,7 @@
     const year = panel.interestYear ?? Number((panel.month || today()).slice(0,4));
     if (!report || report.year !== year) return `<section class="panel ft-interest" aria-live="polite">${esc(panel.interestError || 'Zinsentwicklung wird geladen …')}</section>`;
     const owner = panel.interestOwner || '';
-    const accounts = report.accounts.filter(a=>!owner||a.owner===owner);
+    const accounts = report.accounts.filter(a=>(!owner||a.owner===owner)&&window.FTFilters?.matches(panel,a,false)!==false);
     const taxGroups = report.tax_groups.filter(g=>!owner||g.owners.includes(owner));
     const ownerList = [...new Set([...report.owners,...report.accounts.map(a=>a.owner)])].sort((a,b)=>a.localeCompare(b,'de'));
     const byOwner = new Map();
@@ -520,13 +520,13 @@
     const omitted = Object.values(report.unassigned).reduce((n,v)=>n+v,0);
     return `<div class="ft-interest" data-ftir-report><section class="panel"><div class="ftir-controls">
       ${picker('year','Jahr auswählen',yearOptions(report),year)}
-      ${picker('owner','Kontoinhaber filtern',ownerOptions(ownerList),owner)}
-    </div><p class="muted">Bruttoerträge · Berechnungsstand ${dateLabel(report.as_of)}${owner && taxGroups.some(g=>g.owners.length>1)?' · Gemeinsame Freistellungsaufträge werden vollständig gezeigt.':''}</p>
+      ${window.FTFilters&&!owner?'':picker('owner','Kontoinhaber filtern',ownerOptions(ownerList),owner)}
+    </div><p class="muted">Freistellungsaufträge gelten je vollständiger Steuergruppe. Bruttoerträge · Berechnungsstand ${dateLabel(report.as_of)}${owner && taxGroups.some(g=>g.owners.length>1)?' · Gemeinsame Freistellungsaufträge werden vollständig gezeigt.':''}</p>
     <div class="ftir-grid">${summary.map(([label,total,tone])=>`<div class="panel ftir-kpi"><small>${label}</small><strong class="${tone}">${money(total)}</strong></div>`).join('')}</div>
     ${panel.interestError?notice(panel.interestError):''}
     ${!report.released_months.length && Number(report.as_of.slice(0,4)) <= year?'<p class="muted">Keine freigegebenen Monatsplanungen im Prognosezeitraum dieses Jahres. Die Prognose verwendet verfügbare Kontobewegungen und bekannte Zinskonditionen.</p>':''}
     ${omitted?notice(`${omitted} freigegebene Planpositionen haben fehlende oder ungeeignete Kontozuordnungen. Nur zuordenbare Kontobewegungen fließen ein.`):''}
-    </section>${(()=>{const tabs=[['owners','Konten nach Inhaber'],['tax','Freistellungsauftrag'],['chart','Kumulierte Zinsentwicklung']];const active=tabs.some(([id])=>id===panel.interestDetailTab)?panel.interestDetailTab:'owners';
+    </section>${(()=>{const tabs=[['owners','Konten nach Inhaber'],['tax','Freistellungsplanung'],['chart','Zinsverlauf']];const active=tabs.some(([id])=>id===panel.interestDetailTab)?panel.interestDetailTab:'owners';
       const owners=byOwner.size?`<section class="panel ftir-owner-list"><h2 class="section-title">Konten nach Inhaber</h2>${[...byOwner].map(([name,banks])=>`<details class="ftir-group ftir-owner-group" ${detailsTag('owner:',name,open)}><summary>${esc(name)}</summary><div>${[...banks].map(([bank,rows])=>`<h3 class="ftir-bank">${esc(bank||'Ohne Bankangabe')}</h3>${rows.map(a=>accountDetails(a,open)).join('')}`).join('')}</div></details>`).join('')}</section>`:'<section class="panel">Keine verzinsten Konten oder erfassten Zinsgutschriften in dieser Auswahl.</section>';
       const chartPanel=accounts.length?chart(cumulative(accounts,year),report.as_of,open):'<section class="panel">Keine verzinsten Konten oder erfassten Zinsgutschriften in dieser Auswahl.</section>';
       const contents={owners,tax:taxMarkup(taxGroups,open),chart:chartPanel};

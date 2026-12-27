@@ -97,7 +97,7 @@ def suggest_db(db,data):
             raise HomeAssistantError('Konto für Vorschläge nicht verfügbar')
     tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     categories={r['id']:dict(r) for r in db.execute('SELECT c.* FROM ft_categories c WHERE '+
-        ('NOT EXISTS(SELECT 1 FROM ft_category_archive a WHERE a.id=c.id)' if 'ft_category_archive' in tables else '1')) if r['kind']==kind}
+        ('NOT EXISTS(SELECT 1 FROM ft_category_archive a WHERE a.id=c.id)' if 'ft_category_archive' in tables else '1')) if r['kind']==('saving_transfer' if kind=='transfer' else kind)}
     if manual_category and manual_category not in categories:
         raise HomeAssistantError('Kategorie passt nicht zur Buchungsart')
     result={'month':month,'category_id':None,'plan_position_id':None,'category_candidates':[],

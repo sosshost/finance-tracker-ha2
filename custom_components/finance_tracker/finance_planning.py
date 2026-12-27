@@ -1,6 +1,6 @@
 """Read planning snapshots and non-destructive overlays."""
 import sqlite3
-from .closing_balance import differences, balance, closing_accounts, closing_progress
+from .closing_balance import differences, balance, closing_accounts
 from datetime import date, timedelta
 import calendar
 from pathlib import Path
@@ -34,7 +34,7 @@ def category_trends(db, year, periods, historical, timeline):
    ak=(aid,*key)
    account_totals[ak]=account_totals.get(ak,0)+signed
   if source=='closing':
-   for r in db.execute("SELECT kind,category_id,SUM(amount_cents),account_id FROM ft_transactions WHERE booked LIKE ? AND voided=0 AND kind IN ('income','expense') GROUP BY kind,category_id,account_id",(period+'%',)):
+   for r in db.execute("SELECT kind,category_id,SUM(amount_cents),account_id FROM ft_transactions WHERE booked BETWEEN ? AND ? AND voided=0 AND kind IN ('income','expense') GROUP BY kind,category_id,account_id",(period+'-01',period+'-31')):
     add(*r)
   elif period in available:
    overlay=item['status'] in ('draft','released') and exists('ft3_plan_values')
@@ -142,7 +142,7 @@ def monthly_result(db, month, tables, planned=None, rows=None):
    if start is None and a['opening_date'].startswith(month):
     start=a.get('opening_cents')
    p.update(start=start,end=end,net=end-start if end is not None and start is not None else None)
-  for aid,kind,total in db.execute("SELECT account_id,kind,SUM(amount_cents) FROM ft_transactions WHERE booked LIKE ? AND voided=0 AND kind IN ('income','expense') GROUP BY account_id,kind",(month+'%',)):
+  for aid,kind,total in db.execute("SELECT account_id,kind,SUM(amount_cents) FROM ft_transactions WHERE booked BETWEEN ? AND ? AND voided=0 AND kind IN ('income','expense') GROUP BY account_id,kind",(month+'-01',month+'-31')):
    # If a booking belongs to an account without a confirmed end, no complete
    # balance is available for that account. Never silently omit the booking.
    if aid not in parts:part(aid)['net']=None
@@ -232,7 +232,14 @@ def stock_forecast_inputs(db, periods, tables, today):
   result[month]={'income':income,'expense':expense,'posted':posted,'mapped_remaining':mapped_remaining,'count':len(accounts),'status':known[month]}
  return {'base':base,'months':result,'as_of':cutoff,'accounts':account_forecast_inputs(db,result,tables,today)}
 
-def read_planning(db_path,month=None):
+def read_planning(db_path,month=None,scope='full'):
+ """Return only the requested part of the same read-only planning snapshot."""
+ if isinstance(db_path, sqlite3.Connection):
+  # Callers resolving a proposal keep the plan, status and allocations in one transaction.
+  if scope!='rows' or not db_path.in_transaction:
+   raise ValueError('Für Planpositionen ist eine aktive Transaktion erforderlich')
+  tables={r[0] for r in db_path.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+  return {'month':month, 'rows':planning_rows(db_path,month,tables)}
  path=Path(db_path)
  if not path.is_file():raise ValueError('Finanzdatenbank nicht vorhanden')
  with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=5) as db:
@@ -248,9 +255,26 @@ def read_planning(db_path,month=None):
    periods=sorted({p['period']:p for p in periods+drafts}.values(),key=lambda x:x['period'])
   selected=month or (periods[-1]['period'] if periods else __import__('datetime').date.today().strftime('%Y-%m'))
   if not __import__('re').fullmatch(r'\d{4}-(0[1-9]|1[0-2])',selected):raise ValueError('Ungültiger Monat')
+  if scope=='periods':
+   return {'month':selected,'periods':periods,'released_plan_months':released_plan_months}
   tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
   rows=planning_rows(db,selected,tables)
+  if scope=='rows':
+   return {'month':selected,'rows':rows}
   balances=[dict(r) for r in db.execute('''SELECT p.name,p.source_row,b.balance_cents,b.source_cell FROM ft3_balance_snapshots b JOIN ft3_positions p ON p.id=b.position_id WHERE b.period=? ORDER BY p.source_row''',(selected,))]
+  totals={kind:sum(r.get('amount_cents') or 0 for r in rows if r['kind']==kind) for kind in KINDS}
+  if scope=='month':
+   # The editor compares this month's plan/closing with the previous month.
+   # Include standalone closings under the same conditions as the full report.
+   year,number=map(int,selected.split('-'))
+   previous=f'{year-1:04d}-12' if number==1 else f'{year:04d}-{number-1:02d}'
+   result_periods={p['period'] for p in periods}
+   if {'ft_accounts','ft_transactions','ft_closings'} <= tables:
+    result_periods.update(r[0] for r in db.execute('SELECT DISTINCT month FROM ft_closings WHERE month IN (?,?)',(previous,selected)))
+   results=[monthly_result(db,m,tables,rows=rows if m==selected else None)
+            for m in (previous,selected) if m in result_periods]
+   return {'month':selected,'periods':periods,'released_plan_months':released_plan_months,
+           'rows':rows,'balances':balances,'totals_cents':totals,'balance_revision':1,'balance_results':results}
   timeline=[]
   for r in db.execute('''SELECT v.period,p.kind,SUM(v.amount_cents) amount FROM ft3_monthly_values v JOIN ft3_positions p ON p.id=v.position_id WHERE p.kind IN ('income','expense') GROUP BY v.period,p.kind ORDER BY v.period'''):
    timeline.append(dict(r))
@@ -276,34 +300,32 @@ def read_planning(db_path,month=None):
    timeline_by_period.setdefault(item['period'],{})[item['kind']]=int(item.get('amount') or 0)
   historical_months=[]
   ledger_ready=all(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone() for name in ('ft_accounts','ft_transactions','ft_closings'))
-  comparison_periods={p['period'] for p in periods if p['period']<=current_month}
+  # Reuse the per-account result for the historical flow totals. Every reader
+  # sees the same confirmed cohort, including accounts opened during the month.
+  result_periods={p['period'] for p in periods}
   if ledger_ready:
-   comparison_periods.update(r[0] for r in db.execute('SELECT DISTINCT month FROM ft_closings WHERE month<=?',(current_month,)))
-  for period in sorted(comparison_periods):
+   result_periods.update(r[0] for r in db.execute('SELECT DISTINCT month FROM ft_closings'))
+  balance_results=[monthly_result(db,m,tables) for m in sorted(result_periods)]
+  for result in balance_results:
+   period=result['period']
+   if period>current_month:continue
    plan=timeline_by_period.get(period,{})
-   use_closing=False
-   income=int(plan.get('income') or 0);expense=int(plan.get('expense') or 0)
-   if ledger_ready:
-    use_closing=closing_progress(db,period,tables)[0]
-    if use_closing:
-     actual=db.execute("""SELECT COALESCE(SUM(CASE WHEN kind='income' THEN amount_cents ELSE 0 END),0),
-                                COALESCE(SUM(CASE WHEN kind='expense' THEN amount_cents ELSE 0 END),0)
-                         FROM ft_transactions WHERE booked LIKE ? AND voided=0""",(period+'%',)).fetchone()
-     income=int(actual[0] or 0);expense=int(actual[1] or 0)
-   if use_closing or plan:
-    historical_months.append({'period':period,'income':income,'expense':expense,'source':'closing' if use_closing else 'plan'})
-  totals={kind:sum(r.get('amount_cents') or 0 for r in rows if r['kind']==kind) for kind in KINDS}
+   use_closing=result['source']=='closing'
+   if use_closing:
+    income=sum(p['income'] for p in result['parts'])
+    expense=sum(p['expense'] for p in result['parts'])
+   elif plan:
+    income=int(plan.get('income') or 0);expense=int(plan.get('expense') or 0)
+   else:continue
+   historical_months.append({'period':period,'income':income,'expense':expense,'source':'closing' if use_closing else 'plan'})
   closing_differences={}; closing_differences_by_account={}
   if ledger_ready:
    for (period,aid),v in differences(db).items():
     closing_differences[period]=closing_differences.get(period,0)+v['actual']-v['calculated']
     closing_differences_by_account.setdefault(period,{})[aid]=v['actual']-v['calculated']
+   starts=list(db.execute('SELECT id,opening_date FROM ft_accounts WHERE active=1')) if closing_differences else []
    for period in list(closing_differences):
-    required={r[0] for r in db.execute('SELECT id FROM ft_accounts WHERE opening_date<=? AND active=1',(period+'-31',))}
-    confirmed={r[0] for r in db.execute('SELECT account_id FROM ft_closings WHERE month=?',(period,))}
-    if not required.issubset(confirmed):
+    required={aid for aid,opened in starts if opened<=period+'-31'}
+    if not required.issubset(closing_differences_by_account[period]):
      del closing_differences[period]; closing_differences_by_account.pop(period,None)
-  result_periods={p['period'] for p in periods}
-  if ledger_ready:result_periods.update(r[0] for r in db.execute('SELECT DISTINCT month FROM ft_closings'))
-  balance_results=[monthly_result(db,m,tables) for m in sorted(result_periods)]
   return {'balance_revision':1,'balance_results':balance_results,'stock_forecast_inputs':stock_forecast_inputs(db,periods,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")},date.today()),'account_trends':account_trends(db,selected),'category_trends':category_trends(db,selected[:4],sorted({p['period']:p for p in [{'period':r['period'],'status':'closed'} for r in historical_months if r['source']=='closing']+periods}.values(),key=lambda p:p['period']),historical_months,timeline),'account_filter_revision':1,'closing_differences_by_account':closing_differences_by_account,'closing_differences':closing_differences,'month':selected,'periods':periods,'released_plan_months':released_plan_months,'rows':rows,'balances':balances,'timeline':timeline,'historical_months':historical_months,'totals_cents':totals,'source':'Excel-Monatsplanung','note':'Keine Einzelbuchungen. Summen je Typ ohne abgeleitete Kontrollwerte; Kontostände sind Bestandsgrößen und nicht zu addieren.'}

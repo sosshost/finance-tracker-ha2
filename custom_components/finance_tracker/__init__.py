@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.auth.const import GROUP_ID_READ_ONLY
+from .runtime import ft_response, read_only as _read_only
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -27,7 +28,7 @@ from .frontend import async_register_frontend, async_unregister_frontend
 from .notification_settings import action as notification_action
 from .liquidity import preview as liquidity_preview, async_check as async_check_liquidity
 from .booking_suggestions import suggest as suggest_booking
-from .direct_debit import action as debit_action, run as run_debits, reconcile_current_month
+from .direct_debit import action as debit_action, run as run_debits
 from homeassistant.helpers.event import async_track_time_change
 from .ledger import Ledger
 from .interest import action as interest_action, migrate as migrate_interest
@@ -51,7 +52,7 @@ _VALIDATION_ERRORS = (
 
 def _report_failure(connection, msg: dict[str, Any], label: str, public_message: str) -> None:
     """Log an unexpected request failure and return a stable websocket error."""
-    _LOGGER.exception("Finance Tracker request failed: %s", label)
+    _LOGGER.error("Finance Tracker request failed: %s", label)
     connection.send_error(msg["id"], "internal_error", public_message)
 
 
@@ -67,6 +68,11 @@ async def _run_worker(
     """Run synchronous finance work outside Home Assistant's event loop."""
     try:
         result = await hass.async_add_executor_job(func, *args)
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_BUSY):
+            connection.send_error(msg["id"], "database_busy", "Datenbank belegt. Bitte neu laden und den Stand prüfen.")
+        else:
+            _report_failure(connection, msg, label, public_message)
     except _VALIDATION_ERRORS as exc:
         connection.send_error(msg["id"], "validation_error", str(exc))
     except Exception:
@@ -79,17 +85,13 @@ def _request_actor(connection):
     return {'id': connection.user.id, 'name': connection.user.name}
 
 
-def _read_only(user):
-    return not user.is_admin and any(group.id == GROUP_ID_READ_ONLY for group in user.groups)
-
-
 def _register_direct_debit(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command({
         vol.Required("type"): "finance_tracker/direct_debit",
         vol.Required("op"): vol.In(["info", "global", "run"]),
         vol.Optional("data", default={}): dict,
     })
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         if msg["op"] != "info" and not connection.user.is_admin:
             connection.send_error(msg["id"], "unauthorized", "Nur Administratoren dürfen die Automatik steuern")
@@ -105,7 +107,7 @@ def _register_notifications(hass: HomeAssistant) -> None:
         vol.Required("op"): vol.In(["info", "save"]),
         vol.Optional("data", default={}): dict,
     })
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         if msg["op"] == "save" and not connection.user.is_admin:
             connection.send_error(msg["id"], "unauthorized", "Nur Administratoren dürfen Benachrichtigungen konfigurieren")
@@ -122,7 +124,7 @@ def _register_category_summary(hass: HomeAssistant) -> None:
             vol.Optional("month"): str,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def category_summary_command(hass, connection, msg):
         await _run_worker(
             hass,
@@ -148,7 +150,7 @@ def _register_category_admin(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def category_admin_command(hass, connection, msg):
         await _run_worker(
             hass,
@@ -173,9 +175,9 @@ def _register_account_meta(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def account_meta_command(hass, connection, msg):
-        if msg['op'] == 'save' and ('monitor_enabled' in msg['data'] or 'monitor_threshold_cents' in msg['data']) and _read_only(connection.user):
+        if msg['op'] == 'save' and ('monitor_enabled' in msg['data'] or 'monitor_threshold_cents' in msg['data'] or any(k in msg['data'] for k in ('inflow_enabled','inflow_goal','inflow_days','inflow_final'))) and _read_only(connection.user):
             connection.send_error(msg['id'], 'unauthorized', 'Schreibberechtigung erforderlich')
             return
         await _run_worker(
@@ -201,7 +203,7 @@ def _register_proposals(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def proposal_command(hass, connection, msg):
         data = msg["data"]
         if msg["op"] == "list":
@@ -258,7 +260,7 @@ def _register_plan_editor(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def plan_editor_command(hass, connection, msg):
         if msg["op"] in ("template_preview", "template_sync", "drafts_preview", "drafts_apply") and _read_only(connection.user):
             connection.send_error(msg["id"], "unauthorized", "Schreibberechtigung für Monatsplanung erforderlich")
@@ -295,7 +297,7 @@ def _register_templates(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def template_command(hass, connection, msg):
         if (msg["op"] == "propagate" or (msg["op"] == "save" and "debit_enabled" in msg["data"])) and not connection.user.is_admin:
             connection.send_error(msg["id"], "unauthorized", "Lastschriftmerkmale dürfen nur Administratoren ändern")
@@ -323,7 +325,7 @@ def _register_plan_actual(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def plan_actual_command(hass, connection, msg):
         await _run_worker(
             hass,
@@ -348,7 +350,7 @@ def _register_month_validation(hass: HomeAssistant) -> None:
             vol.Required("month"): str,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def month_validation_command(hass, connection, msg):
         await _run_worker(
             hass,
@@ -367,6 +369,7 @@ def _register_month_validation(hass: HomeAssistant) -> None:
 def _register_ledger(hass: HomeAssistant) -> None:
     operations = [
         "overview",
+        "booking_receipt",
         "add_account",
         "update_account",
         "delete_account",
@@ -377,6 +380,7 @@ def _register_ledger(hass: HomeAssistant) -> None:
         "transfer",
         "close_month",
         "save_closing_draft",
+        "save_closing_group",
         "confirm_closing",
         "reopen_closing",
         "closing_history",
@@ -401,11 +405,11 @@ def _register_ledger(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def ledger_command(hass, connection, msg):
         ledger = Ledger(hass, _request_actor(connection), read_only=_read_only(connection.user))
         names = {}
-        if msg["op"] in ("overview", "audit_log"):
+        if msg["op"] in ("overview", "audit_log", "closing_history"):
             names = {user.id: user.name for user in await hass.auth.async_get_users()}
         await _run_worker(
             hass,
@@ -432,7 +436,7 @@ def _register_interest(hass: HomeAssistant) -> None:
             vol.Optional("data", default={}): dict,
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         # Finance Tracker shares one household ledger among authenticated users.
         # Honor the HA read-only role for new mutations.
@@ -452,13 +456,17 @@ def _register_design(hass: HomeAssistant) -> None:
 
     @websocket_api.websocket_command({
         vol.Required("type"): "finance_tracker/design",
-        vol.Required("op"): vol.In(["get", "save", "get_profile", "save_profile"]),
+        vol.Required("op"): vol.In(["get", "save", "get_profile", "save_profile", "get_filters", "save_filters"]),
         vol.Optional("data"): dict,
     })
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         try:
-            if msg["op"] in ("get_profile", "save_profile"):
+            if msg["op"] in ("get_filters", "save_filters"):
+                result = await preferences.filters(
+                    connection.user.id, msg.get("data", {}) if msg["op"] == "save_filters" else None
+                )
+            elif msg["op"] in ("get_profile", "save_profile"):
                 result = await preferences.profile(
                     connection.user.id, save=msg["op"] == "save_profile", data=msg.get("data")
                 )
@@ -478,7 +486,7 @@ def _register_design(hass: HomeAssistant) -> None:
 
 def _register_liquidity(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command({vol.Required("type"): "finance_tracker/liquidity"})
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         await _run_worker(hass, connection, msg, "liquidity", "Kontovorschau nicht verfügbar", liquidity_preview, hass)
     websocket_api.async_register_command(hass, command)
@@ -486,7 +494,7 @@ def _register_liquidity(hass: HomeAssistant) -> None:
 
 def _register_booking_suggestions(hass: HomeAssistant) -> None:
     @websocket_api.websocket_command({vol.Required("type"): "finance_tracker/booking_suggestions", vol.Optional("data", default={}): dict})
-    @websocket_api.async_response
+    @ft_response
     async def command(hass, connection, msg):
         await _run_worker(hass, connection, msg, "booking_suggestions", "Buchungsvorschläge nicht verfügbar", suggest_booking, hass, msg["data"])
     websocket_api.async_register_command(hass, command)
@@ -512,71 +520,104 @@ def _register_runtime_interfaces(hass: HomeAssistant) -> None:
     register_planning_endpoint(hass)
 
 
-async def _ensure_runtime(hass: HomeAssistant) -> None:
-    """Initialize the ledger, supporting catalogs, APIs, and frontend."""
-    runtime = hass.data.setdefault(DOMAIN, {})
+def _initialize_storage(hass, ledger):
+    """Complete existing bootstrap routines before independent views race on first use."""
+    from contextlib import closing
+    from .plan_templates import connect as template_db
+    from .planning_edit import _open as planning_db
+    from .direct_debit import connect as debit_db
+    from .booking_proposals import _db as proposal_db
 
+    ledger.execute("overview", {})
+    initialize_categories(hass)
+    migrate_interest(hass)
+    for connect in (template_db, planning_db, proposal_db, debit_db):
+        with closing(connect(hass)):
+            pass
+
+
+async def _ensure_runtime(hass: HomeAssistant) -> None:
+    runtime = hass.data.setdefault(DOMAIN, {})
+    if runtime.get("active"):
+        return
     if not runtime.get(RUNTIME_READY_KEY):
         ledger = Ledger(hass)
+        await hass.async_add_executor_job(_initialize_storage, hass, ledger)
         runtime[LEDGER_KEY] = ledger
-        await hass.async_add_executor_job(ledger.execute, "overview", {})
-        await hass.async_add_executor_job(initialize_categories, hass)
-        await hass.async_add_executor_job(migrate_interest, hass)
         _register_runtime_interfaces(hass)
         runtime[RUNTIME_READY_KEY] = True
 
-    if not runtime.get("debit_scheduler"):
-        await hass.async_add_executor_job(reconcile_current_month, hass)
-        async def check_debits(_now):
-            try:
-                await hass.async_add_executor_job(run_debits, hass)
-            except Exception:
-                _LOGGER.exception("Finance Tracker automatische Lastschriftprüfung fehlgeschlagen")
-        runtime["debit_scheduler"] = async_track_time_change(hass, check_debits, hour=7, minute=5, second=0)
-        hass.async_create_task(check_debits(None))
+    await async_register_frontend(hass)
+    pending = runtime["pending"] = set()
+    # A previous generation's callbacks may already be queued on the loop.
+    def current():
+        return runtime.get("active") and runtime.get("pending") is pending
 
-    if not runtime.get("liquidity_scheduler"):
-        async def check_liquidity(_now):
+    async def check_debits(_now):
+        if not current():
+            return
+        task = asyncio.current_task()
+        pending.add(task)
+        try:
+            await hass.async_add_executor_job(run_debits, hass)
+        except Exception as exc:
+            _LOGGER.error("Finance Tracker Lastschriftprüfung fehlgeschlagen (%s)", type(exc).__name__)
+        finally:
+            pending.discard(task)
+
+    async def check_liquidity(_now):
+        if not current():
+            return
+        task = asyncio.current_task()
+        pending.add(task)
+        try:
             await async_check_liquidity(hass, _now)
+        finally:
+            pending.discard(task)
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    try:
+        runtime["debit_scheduler"] = async_track_time_change(hass, check_debits, hour=7, minute=5, second=0)
         runtime["liquidity_scheduler"] = async_track_time_change(hass, check_liquidity, hour=list(range(8,21)), minute=10, second=0)
-        # Entry setup may precede the script integration during HA startup.
-        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        if not hass.is_running:
+            runtime["liquidity_start_listener"] = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, check_liquidity)
+        runtime["active"] = True
+        hass.async_create_task(check_debits(None))
         if hass.is_running:
             hass.async_create_task(check_liquidity(None))
-        else:
-            runtime["liquidity_start_listener"] = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, check_liquidity)
-
-    await async_register_frontend(hass)
+    except BaseException:
+        await _stop_runtime(hass)
+        raise
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
-    """Support startup while the config entry is present."""
-    await _ensure_runtime(hass)
+    """Only a loaded config entry may start financial work."""
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up the single local Finance Tracker config entry."""
     await _ensure_runtime(hass)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Detach the visible panel; runtime data is rebuilt on the next HA restart."""
+async def _stop_runtime(hass: HomeAssistant) -> None:
     runtime = hass.data.get(DOMAIN, {})
-    for key in ("liquidity_scheduler", "liquidity_start_listener"):
+    runtime["active"] = False
+    for key in ("debit_scheduler", "liquidity_scheduler", "liquidity_start_listener"):
         cancel = runtime.pop(key, None)
         if cancel:
             cancel()
+    # Cancelling an asyncio future would not stop a running SQLite worker.
+    jobs = tuple(runtime.get("pending", ()))
+    if jobs:
+        await asyncio.gather(*jobs, return_exceptions=True)
     async_unregister_frontend(hass)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await _stop_runtime(hass)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove UI registration without deleting the household finance database."""
-    runtime = hass.data.get(DOMAIN, {})
-    for key in ("liquidity_scheduler", "liquidity_start_listener"):
-        cancel = runtime.pop(key, None)
-        if cancel:
-            cancel()
-    async_unregister_frontend(hass)
+    await _stop_runtime(hass)

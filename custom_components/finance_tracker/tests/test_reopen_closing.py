@@ -77,6 +77,19 @@ class ReopenTests(unittest.TestCase):
   self.assertEqual(next(x[2] for x in self.rows('ft_closing_drafts') if x[1]=='z'),777)
   self.ledger.execute('confirm_closing',{'month':'2026-11'})
   self.assertTrue(validate(self.hass,'2026-11')['closed'])
+ def test_quick_draft_is_atomic_and_does_not_confirm(self):
+  before=self.rows('ft_closings')
+  base={'month':'2026-10','account_id':'a','actual_cents':0,'expected_actual_cents':None}
+  self.ledger.execute('save_closing_draft',base)
+  overview=self.ledger.execute('overview',{'month':'2026-10'})
+  self.assertEqual(overview['closing_drafts'],[{'account_id':'a','actual_cents':0}])
+  other=Ledger(self.hass,{'id':'other','name':'Other'})
+  with self.assertRaises(HomeAssistantError):other.execute('save_closing_draft',{**base,'actual_cents':900})
+  other.execute('save_closing_draft',{**base,'expected_actual_cents':0,'actual_cents':-250})
+  self.assertEqual(self.rows('ft_closing_drafts'),[('2026-10','a',-250)])
+  with self.assertRaises(HomeAssistantError):self.ledger.execute('save_closing_draft',{**base,'month':'2026-11'})
+  with self.assertRaises(HomeAssistantError):self.ledger.execute('save_closing_draft',{**base,'month':'2099-12'})
+  self.assertEqual(self.rows('ft_closings'),before)
  def test_failure_rolls_back_all_balances_and_audit(self):
   before=self.rows('ft_closings')
   original=self.ledger._audit

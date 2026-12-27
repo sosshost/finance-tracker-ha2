@@ -11,6 +11,8 @@ from pathlib import Path
 from uuid import uuid4
 from homeassistant.exceptions import HomeAssistantError
 from .finance_v3 import SCHEMA_V3
+from .const import LEDGER_READS
+from .booking_guard import check_expected, intent_key, receipt, signature
 
 SCHEMA = '''
 PRAGMA foreign_keys=ON;
@@ -73,6 +75,7 @@ class Ledger:
         cols = [r['name'] for r in db.execute('PRAGMA table_info(ft_recurring_runs)')]
         if 'id' not in cols:
             with db:
+                db.execute('BEGIN IMMEDIATE')
                 db.execute('ALTER TABLE ft_recurring_runs RENAME TO ft_recurring_runs_legacy')
                 db.execute('CREATE TABLE ft_recurring_runs(id TEXT PRIMARY KEY,template_id TEXT NOT NULL,month TEXT NOT NULL,transaction_id TEXT NOT NULL UNIQUE,FOREIGN KEY(template_id) REFERENCES ft_recurring(id),FOREIGN KEY(transaction_id) REFERENCES ft_transactions(id))')
                 for row in db.execute('SELECT template_id,month,transaction_id FROM ft_recurring_runs_legacy').fetchall():
@@ -103,13 +106,22 @@ class Ledger:
         import ast
         from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
         if len(expression)>160:raise HomeAssistantError('Berechnung zu lang')
-        expr=expression.replace(',','.').replace(':','/')
+        import re
+        # A dot is a grouping separator in explicit German decimal tokens.
+        def number(match):
+            raw = match.group()
+            if ',' in raw and '.' in raw:
+                if not re.fullmatch(r'\d{1,3}(?:\.\d{3})+,\d+',raw):
+                    raise HomeAssistantError('Ungültige Tausendergruppierung')
+                raw=raw.replace('.','')
+            return raw.replace(',','.')
+        expr=re.sub(r'[0-9.,]+',number,expression.replace(':','/'))
         try:
             node=ast.parse(expr,mode='eval')
             def calc(n,depth=0):
                 if depth>25:raise ValueError()
                 if isinstance(n,ast.Expression):return calc(n.body,depth+1)
-                if isinstance(n,ast.Constant) and type(n.value) in (int,float):return Decimal(str(n.value))
+                if isinstance(n,ast.Constant) and type(n.value) in (int,float):return Decimal(ast.get_source_segment(expr,n))
                 if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.UAdd,ast.USub)):
                     v=calc(n.operand,depth+1);return -v if isinstance(n.op,ast.USub) else v
                 if isinstance(n,ast.BinOp) and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Div)):
@@ -139,14 +151,32 @@ class Ledger:
             return 'Automatisch erfasst'
         return names.get(actor.get('id')) or actor.get('name') or None
 
-    def _audit(self, db, action, payload):
+    def _audit(self, db, action, payload, *, event_id=None):
         import json
         if self.actor:
             payload = {**payload, "actor": self.actor}
-        db.execute('INSERT INTO ft_audit VALUES(?,?,?,?)',(uuid4().hex,now(),action,json.dumps(payload,ensure_ascii=False)))
+        db.execute('INSERT INTO ft_audit VALUES(?,?,?,?)',(event_id or uuid4().hex,now(),action,json.dumps(payload,ensure_ascii=False)))
 
     def _ensure_open(self, db, booked, account_ids):
-        return None  # Confirmed balances are reference points, not locks.
+        for aid in account_ids:
+            if db.execute('SELECT 1 FROM ft_closings WHERE month=? AND account_id=?',
+                          (booked[:7],aid)).fetchone():
+                raise HomeAssistantError('Konto für diesen Monat bestätigt. Bitte zuerst den Monatsabschluss aufheben.')
+
+    def audit_booking(self, db, op, data, payload, result):
+        key = intent_key(self.actor, data)
+        if key:
+            payload = dict(payload, request_digest=signature(op, data), receipt=result)
+        self._audit(db, op, payload, event_id=key)
+
+    def _record_booking(self, db, op, data, payload, result):
+        self.audit_booking(db, op, data, payload, result)
+        if data.get('new_plan_position'):
+            ident = result.get('from_transaction_id') or result['id']
+            kind = payload['kind']
+            self._edit_plan_allocations(db, ident, payload['booked'], kind, kind,
+                                        abs(payload['amount_cents']), 'Neubuchung', data, creating=True)
+        return result
 
     def _account(self, db, account_id):
         row = db.execute('SELECT * FROM ft_accounts WHERE id=? AND active=1',(account_id,)).fetchone()
@@ -163,9 +193,9 @@ class Ledger:
         db=self._db()
         try:
             with db:
-                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','confirm_closing','reopen_closing','interest_confirm'}
+                mutations={'add_transaction','transfer','edit_transaction','edit_transfer','void_transaction','post_recurring','close_month','save_closing_group','confirm_closing','reopen_closing','interest_confirm'}
                 track=op in mutations
-                if track or op in ('delete_account','archive_account','reactivate_account'): db.execute('BEGIN IMMEDIATE')
+                db.execute('BEGIN' if op in LEDGER_READS else 'BEGIN IMMEDIATE')
                 before=differences(db) if track else {}
                 audit_before=db.execute('SELECT COALESCE(MAX(rowid),0) FROM ft_audit').fetchone()[0] if track else 0
                 yield db
@@ -177,7 +207,7 @@ class Ledger:
                         if old != new:
                             db.execute('UPDATE ft_closings SET calculated_cents=?,difference_cents=? WHERE month=? AND account_id=?',(new['calculated'],new['actual']-new['calculated'],*key))
                         if old is not None and (old!=new or any(key[0] in str(e) and key[1] in str(e) for e in events)):
-                            db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''),'closing_reference_changed' if op=='reopen_closing' else op,json.dumps({'account_id':key[1],'before':old,'after':new,'events':events},ensure_ascii=False)))
+                            db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''),'closing_reference_changed' if op=='reopen_closing' else ('close_month' if op=='save_closing_group' else op),json.dumps({'account_id':key[1],'before':old,'after':new,'events':events},ensure_ascii=False)))
                         elif old is None:
                             db.execute('INSERT INTO ft_closing_history VALUES(?,?,?,?,?,?)',(uuid4().hex,key[0],now(),data.get('_actor',''), 'initial_close',json.dumps({'account_id':key[1],'before':new,'after':new,'events':events},ensure_ascii=False)))
         finally:
@@ -196,8 +226,8 @@ class Ledger:
             if category is None or category['kind'] != kind:
                 raise HomeAssistantError('Kategorie passt nicht zur Buchung')
 
-    def _edit_plan_allocations(self, db, ident, booked, kind, original_kind, amount, reason, data):
-        from .plan_actual import SCHEMA as LINK_SCHEMA, _positions
+    def _edit_plan_allocations(self, db, ident, booked, kind, original_kind, amount, reason, data, *, creating=False):
+        from .plan_actual import SCHEMA as LINK_SCHEMA, position_in_snapshot
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft4_plan_actual_links'").fetchone():
             if not data.get('new_plan_position'): return
             # Do not use executescript: it would commit the enclosing edit transaction.
@@ -223,7 +253,11 @@ class Ledger:
                     self._audit(db,'plan_actual_edit' if n else 'plan_actual_remove',{'month':old['month'],'position_id':old['position_id'],'transaction_id':ident,'link_id':old['id'],'amount_cents':n,'before_cents':old['amount_cents'],'reason':reason})
         pid = str(data.get('new_plan_position') or '')
         if pid:
-            position = next((p for p in _positions(self.hass, booked[:7]) if p['position_id']==pid), None)
+            if creating and not db.execute(
+                "SELECT 1 FROM ft3_plan_months WHERE month=? AND status='released'", (booked[:7],)
+            ).fetchone():
+                raise HomeAssistantError('Plan nicht mehr freigegeben. Bitte Buchung und Planbezug prüfen.')
+            position = position_in_snapshot(db, booked[:7], pid)
             if not position or position['kind'] != ('saving_transfer' if kind=='transfer' else kind):
                 raise HomeAssistantError('Planposition passt nicht zu Monat oder Buchungsart')
             n = data.get('new_plan_amount_cents')
@@ -232,7 +266,7 @@ class Ledger:
                 raise HomeAssistantError('Planposition bereits zugeordnet')
             link_id=uuid4().hex
             db.execute('INSERT INTO ft4_plan_actual_links VALUES(?,?,?,?,?,?)',(link_id,booked[:7],pid,ident,n,now()))
-            self._audit(db,'plan_actual_assign',{'month':booked[:7],'position_id':pid,'transaction_id':ident,'link_id':link_id,'amount_cents':n,'reason':reason,'origin':'booking_edit'})
+            self._audit(db,'plan_actual_assign',{'month':booked[:7],'position_id':pid,'transaction_id':ident,'link_id':link_id,'amount_cents':n,'reason':reason,'origin':'booking_create' if creating else 'booking_edit'})
         links=db.execute('SELECT month,amount_cents FROM ft4_plan_actual_links WHERE transaction_id=?',(ident,)).fetchall()
         if any(r['month']!=booked[:7] for r in links) or (kind!=original_kind and links and not pid):
             raise HomeAssistantError('Bei Monats- oder Artwechsel bisherige Zuordnungen entfernen.')
@@ -240,14 +274,27 @@ class Ledger:
             raise HomeAssistantError('Zuordnungssumme überschreitet den Buchungsbetrag.')
 
     def execute(self, op, data):
-        if op == 'reopen_closing' and self.read_only:
-            raise HomeAssistantError('Schreibberechtigung zum Aufheben des Monatsabschlusses erforderlich')
+        if self.read_only and op not in LEDGER_READS:
+            raise HomeAssistantError('Schreibberechtigung erforderlich.')
         with self._operation(op,data) as db:
+            if op == 'booking_receipt':
+                return {'receipt': receipt(db, intent_key(self.actor, data))}
+            if op in ('add_transaction','transfer') and 'request_id' in data:
+                saved = receipt(db, intent_key(self.actor, data), op, data)
+                if saved:
+                    return saved
             if op == 'overview':
                 accounts = [dict(r) for r in db.execute('SELECT * FROM ft_accounts ORDER BY name')]
                 for a in accounts:
                     a['balance_cents'] = self._balance(db,a)
                 categories = [dict(r) for r in db.execute('SELECT c.*, EXISTS(SELECT 1 FROM ft_category_archive a WHERE a.id=c.id) AS archived FROM ft_categories c ORDER BY kind,name')]
+                # Same group identifiers as finance_planning.category_trends.
+                if db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('ft3_category_hierarchy','ft3_category_groups')").fetchone()[0] == 2:
+                    groups = {r[0]: (r[1], r[2]) for r in db.execute(
+                        'SELECT h.category_id,g.id,g.name FROM ft3_category_hierarchy h JOIN ft3_category_groups g ON g.id=h.group_id')}
+                    for category in categories:
+                        if category['id'] in groups:
+                            category['filter_group_id'], category['filter_group_name'] = groups[category['id']]
                 month = validate_month(data.get('month') or date.today().strftime('%Y-%m'))
                 first = date.fromisoformat(month + '-01')
                 from datetime import timedelta
@@ -320,10 +367,11 @@ class Ledger:
                 income = sum(t['amount_cents'] for t in transactions if t['kind']=='income')
                 expense = -sum(t['amount_cents'] for t in transactions if t['kind']=='expense')
                 closings = [dict(r) for r in db.execute('SELECT * FROM ft_closings WHERE month=?',(month,))]
-                locked_accounts = []
+                closing_drafts = [dict(r) for r in db.execute('SELECT account_id,actual_cents FROM ft_closing_drafts WHERE month=? AND actual_cents IS NOT NULL',(month,))]
+                locked_accounts = [row['account_id'] for row in closings]
                 recurring = [dict(r) for r in db.execute('SELECT * FROM ft_recurring ORDER BY name')]
                 audit_count = db.execute('SELECT COUNT(*) AS n FROM ft_audit').fetchone()['n']
-                return {'recurring':recurring,'audit_count':audit_count,'accounts':accounts,'categories':categories,'transactions':transactions,'account_transactions':account_transactions,'closings':closings,'month':month,'income_cents':income,'expense_cents':expense,'total_cents':sum(a['balance_cents'] for a in accounts),'balance_cutoff':cutoff,'balance_cutoff_label':cutoff_label,'balance_future':month>today[:7],'transactions_truncated':False,'locked_accounts':locked_accounts}
+                return {'booking_revision':2,'recurring':recurring,'audit_count':audit_count,'accounts':accounts,'categories':categories,'transactions':transactions,'account_transactions':account_transactions,'closings':closings,'closing_drafts':closing_drafts,'month':month,'income_cents':income,'expense_cents':expense,'total_cents':sum(a['balance_cents'] for a in accounts),'balance_cutoff':cutoff,'balance_cutoff_label':cutoff_label,'balance_future':month>today[:7],'transactions_truncated':False,'locked_accounts':locked_accounts}
             if op == 'audit_log':
                 limit = min(max(int(data.get('limit',300)),1),500)
                 month_raw=data.get('month')
@@ -596,7 +644,10 @@ class Ledger:
                         transaction['interest'] = dict(credit)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft4_plan_actual_links'").fetchone():
                     transaction['allocations']=[dict(r) for r in db.execute('SELECT * FROM ft4_plan_actual_links WHERE transaction_id=?',(ident,))]
-                return {'transaction':transaction,'events':events,'locked':False}
+                locked=bool(db.execute('''SELECT 1 FROM ft_closings c JOIN ft_transactions t
+                    ON c.account_id=t.account_id AND c.month=substr(t.booked,1,7)
+                    WHERE t.id=? OR t.transfer_id=?''',(ident,row['transfer_id'])).fetchone())
+                return {'transaction':transaction,'events':events,'locked':locked}
             if op == 'month_summary':
                 month=validate_month(data.get('month') or date.today().strftime('%Y-%m'))
                 totals=db.execute("SELECT kind,COALESCE(SUM(amount_cents),0) AS amount,COUNT(*) AS n FROM ft_transactions WHERE booked LIKE ? AND voided=0 GROUP BY kind",(month+'%',)).fetchall()
@@ -802,8 +853,8 @@ class Ledger:
                 db.execute('INSERT INTO ft_transactions VALUES(?,?,?,?,?,?,?,?,?,0)',(ident,booked,account_id,category_id,kind,signed,description,None,now()))
                 self.record_creator(db,ident)
                 self._save_expression(db,ident,data,amount)
-                self._audit(db,op,{'id':ident,'booked':booked,'account_id':account_id,'category_id':category_id,'kind':kind,'amount_cents':signed,'description':description})
-                return {'id':ident}
+                return self._record_booking(db,op,data,{'id':ident,'booked':booked,'account_id':account_id,'category_id':category_id,'kind':kind,'amount_cents':signed,'description':description},
+                                            {'id':ident})
             if op == 'transfer':
                 booked=validate_day(data.get('booked'))
                 source=str(data.get('from_id',''))
@@ -817,20 +868,23 @@ class Ledger:
                 if booked<max(a['opening_date'],b['opening_date']):
                     raise HomeAssistantError('Umbuchung vor Kontoeröffnung')
                 self._ensure_open(db,booked,[source,target])
+                category_id=data.get('category_id') or None
+                self._validate_category(db,category_id,'saving_transfer')
                 transfer_id=uuid4().hex
                 ids=[]
                 for account_id,signed in ((source,-amount),(target,amount)):
                     row_id=uuid4().hex;ids.append(row_id)
-                    db.execute('INSERT INTO ft_transactions VALUES(?,?,?,?,?,?,?,?,?,0)',(row_id,booked,account_id,None,'transfer',signed,description,transfer_id,now()))
+                    db.execute('INSERT INTO ft_transactions VALUES(?,?,?,?,?,?,?,?,?,0)',(row_id,booked,account_id,category_id,'transfer',signed,description,transfer_id,now()))
                     self.record_creator(db,row_id)
-                self._audit(db,op,{'id':transfer_id,'booked':booked,'from_id':source,'to_id':target,'kind':'transfer','amount_cents':amount,'description':description})
-                return {'id':transfer_id,'from_transaction_id':ids[0],'to_transaction_id':ids[1]}
+                return self._record_booking(db,op,data,{'id':transfer_id,'category_id':category_id,'booked':booked,'from_id':source,'to_id':target,'kind':'transfer','amount_cents':amount,'description':description},
+                                            {'id':transfer_id,'from_transaction_id':ids[0],'to_transaction_id':ids[1]})
             if op == 'void_transaction':
                 ident = str(data.get('id', ''))
                 reason = str(data.get('reason', '')).strip()
                 if not reason or len(reason) > 240:
                     raise HomeAssistantError('Bitte einen Stornogrund (maximal 240 Zeichen) angeben')
                 original = self._transaction(db, ident)
+                check_expected(db, original, data)
                 if self.read_only and db.execute(
                     "SELECT 1 FROM sqlite_master WHERE name='ft_interest_credits'"
                 ).fetchone() and db.execute(
@@ -857,6 +911,7 @@ class Ledger:
             if op == 'edit_transfer':
                 ident=str(data.get('id') or '')
                 original=self._transaction(db,ident)
+                check_expected(db, original, data)
                 if original['kind']!='transfer' or not original['transfer_id']:
                     raise HomeAssistantError('Dies ist keine Umbuchung')
                 pair=db.execute('SELECT * FROM ft_transactions WHERE transfer_id=? AND voided=0',(original['transfer_id'],)).fetchall()
@@ -877,22 +932,25 @@ class Ledger:
                 if booked<max(src['opening_date'],dst['opening_date']):raise HomeAssistantError('Umbuchung vor Kontoeröffnung')
                 self._ensure_open(db,outgoing['booked'],[outgoing['account_id'],incoming['account_id']])
                 self._ensure_open(db,booked,[from_id,to_id])
+                category_id=data.get('category_id',outgoing['category_id']) or None
+                self._validate_category(db,category_id,'saving_transfer',outgoing['category_id'])
                 self._edit_plan_allocations(db, outgoing['id'], booked, 'transfer', 'transfer', amount, reason, data)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ft4_plan_actual_links'").fetchone():
                     total=db.execute('SELECT COALESCE(SUM(amount_cents),0) FROM ft4_plan_actual_links WHERE transaction_id IN (?,?)',(outgoing['id'],incoming['id'])).fetchone()[0]
                     if total>amount or db.execute('SELECT 1 FROM ft4_plan_actual_links WHERE transaction_id=? AND month<>?',(incoming['id'],booked[:7])).fetchone():
                         raise HomeAssistantError('Planbezug widerspricht der Umbuchung')
-                db.execute('UPDATE ft_transactions SET booked=?,account_id=?,amount_cents=?,description=? WHERE id=?',
-                           (booked,from_id,-amount,description,outgoing['id']))
-                db.execute('UPDATE ft_transactions SET booked=?,account_id=?,amount_cents=?,description=? WHERE id=?',
-                           (booked,to_id,amount,description,incoming['id']))
+                db.execute('UPDATE ft_transactions SET booked=?,account_id=?,amount_cents=?,description=?,category_id=? WHERE id=?',
+                           (booked,from_id,-amount,description,category_id,outgoing['id']))
+                db.execute('UPDATE ft_transactions SET booked=?,account_id=?,amount_cents=?,description=?,category_id=? WHERE id=?',
+                           (booked,to_id,amount,description,category_id,incoming['id']))
                 self._audit(db,op,{'transfer_id':original['transfer_id'],'reason':reason,
                          'before':[dict(r) for r in pair],
-                         'after':{'booked':booked,'from_id':from_id,'to_id':to_id,'amount_cents':amount,'description':description}})
+                         'after':{'category_id':category_id,'booked':booked,'from_id':from_id,'to_id':to_id,'amount_cents':amount,'description':description}})
                 return {'updated':True,'transfer_id':original['transfer_id']}
             if op == 'edit_transaction':
                 ident = str(data.get('id', ''))
                 original = self._transaction(db, ident)
+                check_expected(db, original, data)
                 if original['kind'] == 'transfer':
                     raise HomeAssistantError('Umbuchungen bitte vollständig stornieren und neu anlegen')
                 booked = validate_day(data.get('booked'))
@@ -941,39 +999,89 @@ class Ledger:
                 return [{**dict(r), 'actor_name': data.get('_actor_names', {}).get(r['actor'])} for r in db.execute('SELECT * FROM ft_closing_history WHERE month=? ORDER BY created DESC,rowid DESC',(validate_month(data.get('month')),))]
             if op == 'reopen_closing':
                 from .closing_reopen import reopen_closing
-                return reopen_closing(self, db, data)
-            if op == 'save_closing_draft':
-                month=validate_month(data.get('month'));aid=str(data.get('account_id',''));actual=int(data['actual_cents'])
-                account=self._account(db,aid)
-                if month<account['opening_date'][:7]: raise HomeAssistantError('Monat vor Kontoeröffnung')
-                db.execute('INSERT INTO ft_closing_drafts VALUES(?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents',(month,aid,actual))
-                return {'saved':True}
-            if op in ('confirm_closing','close_month'):
-                month=validate_month(data.get('month'))
-                accounts=[dict(r) for r in db.execute('SELECT * FROM ft_accounts WHERE opening_date<=? AND (active=1 OR id IN (SELECT account_id FROM ft_closings WHERE month=?) OR id IN (SELECT account_id FROM ft_closing_drafts WHERE month=?))',(month+'-31',month,month))]
-                existing={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closings WHERE month=?',(month,))}
-                drafts={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closing_drafts WHERE month=?',(month,))}
-                if op=='close_month':
-                    aid=str(data.get('account_id','')); self._account(db,aid)
-                    if aid not in existing: raise HomeAssistantError('Bitte zunächst Monatsabschluss bestätigen')
-                    drafts={aid:int(data['actual_cents'])};accounts=[a for a in accounts if a['id']==aid]
-                if op=='confirm_closing':
+                if 'expected_accounts' in data:
                     from .month_validation import validate_month_report
-                    report=validate_month_report(self.hass,month,connection=db)
-                    owner=data.get('owner')
-                    if owner is not None:
-                        group=next((g for g in report['owners'] if g['owner']==owner),None)
-                        if not group or not group['ready']: raise HomeAssistantError('Kontoinhaber nicht abschlussbereit')
-                        accounts=[a for a in accounts if a['id'] in group['account_ids']]
-                    elif not report['ready']: raise HomeAssistantError('Monat nicht abschlussbereit')
-                    accounts=[a for a in accounts if a['id'] not in existing]
-                    if not accounts: return {'closed':True}
-                values={**existing,**drafts}
-                if not accounts or any(a['id'] not in values for a in accounts): raise HomeAssistantError('Kontenabgleich nicht vollständig')
-                for account in accounts:
-                    aid=account['id'];actual=values[aid];calculated=balance(db,account,month+'-31',False)
-                    db.execute('INSERT INTO ft_closings(month,account_id,actual_cents,calculated_cents,closed,tolerance_cents,difference_cents) VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents,calculated_cents=excluded.calculated_cents,difference_cents=excluded.difference_cents',(month,aid,actual,calculated,now(),next((a['tolerance_cents'] for a in report['accounts'] if a['account_id']==aid),0) if op=='confirm_closing' else 0,actual-calculated))
-                    self._audit(db,op,{'month':month,'account_id':aid,'before':existing.get(aid),'actual_cents':actual,'calculated_cents':calculated})
-                if op=='confirm_closing': db.executemany('DELETE FROM ft_closing_drafts WHERE month=? AND account_id=?',[(month,a['id']) for a in accounts])
-                return {'closed':True}
+                    report = validate_month_report(self.hass, validate_month(data.get('month')), connection=db)
+                    self._check_closing_snapshot(report, data)
+                return reopen_closing(self, db, data)
+            if op == 'save_closing_group':
+                # Resolve every comparison and every update under this one write lock.
+                from .month_validation import validate_month_report
+                month = validate_month(data.get('month'))
+                changes = data.get('rows')
+                report = validate_month_report(self.hass, month, connection=db)
+                allowed = {r['account_id']: r for r in report['accounts'] if r['owner'] == data.get('owner')}
+                if not isinstance(changes, list) or not 1 <= len(changes) <= len(allowed):
+                    raise HomeAssistantError('Kontenauswahl prüfen.')
+                for row in changes:
+                    if not isinstance(row, dict) or type(row.get('actual_cents')) is not int:
+                        raise HomeAssistantError('Kontostand ungültig.')
+                    account = allowed.pop(str(row.get('account_id')), None)
+                    if (not account or row.get('closed_at') != account['closed_at']
+                            or 'expected_actual_cents' not in row
+                            or row['expected_actual_cents'] != account['confirmed_cents']):
+                        raise HomeAssistantError('Kontenabgleich inzwischen geändert. Gruppe neu prüfen.')
+                    action = 'close_month' if account['closed_at'] else 'save_closing_draft'
+                    self._write_balance(db, action, {**row, 'month': month})
+                return {'saved': True}
+            if op in ('save_closing_draft', 'confirm_closing', 'close_month'):
+                return self._write_balance(db, op, data)
             raise HomeAssistantError('Unbekannte Aktion')
+
+    @staticmethod
+    def _check_closing_snapshot(report, data):
+        if 'expected_accounts' not in data:
+            return
+        current = {r['account_id']: [r['confirmed_cents'], r['calculated_cents'], r['closed_at'], r['owner']]
+                   for r in report['accounts']}
+        if current != data['expected_accounts']:
+            raise HomeAssistantError('Kontenabgleich inzwischen geändert. Bitte neu laden und prüfen.')
+
+    def _write_balance(self, db, op, data):
+        if op == 'save_closing_draft':
+            month=validate_month(data.get('month'));aid=str(data.get('account_id',''));actual=int(data['actual_cents'])
+            account=self._account(db,aid)
+            if month<account['opening_date'][:7]: raise HomeAssistantError('Monat vor Kontoeröffnung')
+            if 'expected_actual_cents' in data:
+                # Quick capture is an optimistic, atomic draft update, never a confirmed-balance correction.
+                if month > date.today().strftime('%Y-%m'):
+                    raise HomeAssistantError('Kontostand für einen zukünftigen Monat kann nicht erfasst werden')
+                if db.execute('SELECT 1 FROM ft_closings WHERE month=? AND account_id=?',(month,aid)).fetchone():
+                    raise HomeAssistantError('Konto bereits bestätigt. Bitte Monatsabschluss prüfen.')
+                expected=data['expected_actual_cents']
+                row=db.execute('SELECT actual_cents FROM ft_closing_drafts WHERE month=? AND account_id=?',(month,aid)).fetchone()
+                if (expected is not None and type(expected) is not int) or (row[0] if row else None)!=expected:
+                    raise HomeAssistantError('Kontostand wurde zwischenzeitlich geändert. Bitte Ansicht aktualisieren.')
+            db.execute('INSERT INTO ft_closing_drafts VALUES(?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents',(month,aid,actual))
+            return {'saved':True}
+        if op in ('confirm_closing','close_month'):
+            month=validate_month(data.get('month'))
+            accounts=[dict(r) for r in db.execute('SELECT * FROM ft_accounts WHERE opening_date<=? AND (active=1 OR id IN (SELECT account_id FROM ft_closings WHERE month=?) OR id IN (SELECT account_id FROM ft_closing_drafts WHERE month=?))',(month+'-31',month,month))]
+            existing={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closings WHERE month=?',(month,))}
+            drafts={r['account_id']:r['actual_cents'] for r in db.execute('SELECT * FROM ft_closing_drafts WHERE month=?',(month,))}
+            if op=='close_month':
+                aid=str(data.get('account_id','')); self._account(db,aid)
+                if 'expected_actual_cents' in data and existing.get(aid)!=data['expected_actual_cents']:
+                    raise HomeAssistantError('Kontostand inzwischen geändert. Bitte neu laden.')
+                if aid not in existing: raise HomeAssistantError('Bitte zunächst Monatsabschluss bestätigen')
+                drafts={aid:int(data['actual_cents'])};accounts=[a for a in accounts if a['id']==aid]
+            if op=='confirm_closing':
+                from .month_validation import validate_month_report
+                report=validate_month_report(self.hass,month,connection=db)
+                self._check_closing_snapshot(report, data)
+                owner=data.get('owner')
+                if owner is not None:
+                    group=next((g for g in report['owners'] if g['owner']==owner),None)
+                    if not group or not group['ready']: raise HomeAssistantError('Kontoinhaber nicht abschlussbereit')
+                    accounts=[a for a in accounts if a['id'] in group['account_ids']]
+                elif not report['ready']: raise HomeAssistantError('Monat nicht abschlussbereit')
+                accounts=[a for a in accounts if a['id'] not in existing]
+                if not accounts: return {'closed':True}
+            values={**existing,**drafts}
+            if not accounts or any(a['id'] not in values for a in accounts): raise HomeAssistantError('Kontenabgleich nicht vollständig')
+            for account in accounts:
+                aid=account['id'];actual=values[aid];calculated=balance(db,account,month+'-31',False)
+                db.execute('INSERT INTO ft_closings(month,account_id,actual_cents,calculated_cents,closed,tolerance_cents,difference_cents) VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,account_id) DO UPDATE SET actual_cents=excluded.actual_cents,calculated_cents=excluded.calculated_cents,difference_cents=excluded.difference_cents',(month,aid,actual,calculated,now(),next((a['tolerance_cents'] for a in report['accounts'] if a['account_id']==aid),0) if op=='confirm_closing' else 0,actual-calculated))
+                self._audit(db,op,{'month':month,'account_id':aid,'before':existing.get(aid),'actual_cents':actual,'calculated_cents':calculated})
+            if op=='confirm_closing': db.executemany('DELETE FROM ft_closing_drafts WHERE month=? AND account_id=?',[(month,a['id']) for a in accounts])
+            return {'closed':True}

@@ -1,0 +1,35 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const classes=new Map(),window={addEventListener(){},removeEventListener(){}};
+const source=fs.readFileSync(path.join(__dirname,'../panel/unified.js'),'utf8');
+vm.runInNewContext(source,{window,console,HTMLElement:class{},customElements:{get:k=>classes.get(k),define:(k,v)=>classes.set(k,v)}});
+const geometry=(safe,host,port,w,scroll=0,h=800)=>JSON.parse(JSON.stringify(window.FTSafeAreaGeometry(safe,host,port,w,scroll,h)));
+const zero={top:0,right:0,bottom:0,left:0};
+const phone={top:30,right:0,bottom:24,left:0};
+assert.deepEqual(geometry(zero,{top:0,left:0,right:1200},{top:0,bottom:800},1200),{flowTop:0,flowLeft:0,flowRight:0,stickyTop:0,scrollBottom:0});
+assert.deepEqual(geometry(phone,{top:0,left:0,right:390},{top:0,bottom:800},390),{flowTop:30,flowLeft:0,flowRight:0,stickyTop:30,scrollBottom:24});
+assert.deepEqual(geometry(phone,{top:30,left:0,right:390},{top:30,bottom:776},390),{flowTop:0,flowLeft:0,flowRight:0,stickyTop:0,scrollBottom:0});
+assert.deepEqual(geometry(phone,{top:62,left:0,right:390},{top:0,bottom:800},390),{flowTop:0,flowLeft:0,flowRight:0,stickyTop:30,scrollBottom:24});
+assert.deepEqual(geometry(phone,{top:-200,left:0,right:390},{top:0,bottom:800},390,200),{flowTop:30,flowLeft:0,flowRight:0,stickyTop:30,scrollBottom:24});
+const landscape={top:0,right:48,bottom:16,left:42};
+assert.deepEqual(geometry(landscape,{top:0,left:12,right:832},{top:0,bottom:390},844,0,390),{flowTop:0,flowLeft:30,flowRight:36,stickyTop:0,scrollBottom:16});
+assert.deepEqual(geometry(landscape,{top:0,left:42,right:796},{top:0,bottom:374},844,0,390),{flowTop:0,flowLeft:0,flowRight:0,stickyTop:0,scrollBottom:0});
+const css=window.FTSafeAreaStyles;
+for(const side of ['top','right','bottom','left'])assert(css.includes(`var(--safe-area-inset-${side},var(--app-safe-area-inset-${side},env(safe-area-inset-${side},0px)))`));
+for(const selector of ['.help-overlay','#ft-context-search','#ft-booking-search','.account-modal','.proposal-afterwork-modal','.picker-overlay','.draft-overlay','.match-overlay','.ft-month-overlay','.month-overlay','.ft22-quick-modal','.ft-interest','.owner-dialog','.sim-report'])assert(css.includes(selector),selector);
+assert(css.includes('max-height:max(0px,calc(100dvh - var(--ft-safe-top,0px) - var(--ft-safe-bottom,0px)'));
+assert(css.includes('.quick-panel:has(.ft22-quick-modal){backdrop-filter:none!important'));
+assert(css.includes('.ft22-quick-modal .ft22-quick-footer{padding-bottom:2px!important}'));
+assert(!window.FTSafeAreaNativeStyles.includes('.help-overlay'));
+assert(window.FTSafeAreaNativeStyles.includes('dialog.ftd-modal'));
+for(const f of ['entrypoint','planning_ui','templates_ui','closing_ui']){
+ const content=fs.readFileSync(path.join(__dirname,'../panel',f+'.js'),'utf8');
+ assert(content.includes('window.FTSafeAreaStyles'),f);assert(content.includes('--ft-scroll-safe-bottom'),f);
+}
+const proto=classes.get('finance-tracker-unified-panel-v452').prototype;
+const values=new Map(),instance=Object.assign(Object.create(proto),{dashboardMode:true,shadowRoot:{querySelector:()=>({offsetHeight:55,style:{}})},style:{setProperty:(name,val)=>values.set(name,val)}});
+instance._syncHeader();
+assert.equal(values.get('--ft-sticky-top'),'var(--ft-scroll-safe-top,0px)');
+instance.dashboardMode=false;instance._headerCollapsed=false;instance._syncHeader();
+assert.equal(values.get('--ft-sticky-top'),'calc(54px + var(--ft-scroll-safe-top,0px))');
+instance._headerCollapsed=true;instance._syncHeader();assert.equal(values.get('--ft-sticky-top'),'calc(0px + var(--ft-scroll-safe-top,0px))');
+console.log('PASS safe-area geometry: desktop, portrait, landscape, HA padding, scrolling, sticky header, dialog coverage, scope and footer');

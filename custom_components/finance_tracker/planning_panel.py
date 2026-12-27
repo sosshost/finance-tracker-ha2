@@ -16,15 +16,19 @@ from .interest import planning_income
 _LOGGER = logging.getLogger(__name__)
 
 
-def _read_with_forecast(hass, month=None):
+def _read_with_forecast(hass, month=None, scope="full"):
     database = hass.config.path("finance/household_v2.db")
-    data = read_planning(database, month)
+    data = read_planning(database, month, scope)
+    if scope in ("periods", "rows"):
+        return data
     if month:
         try:
             data["interest_income"] = planning_income(hass, month)
-        except (OSError, ValueError, ArithmeticError, sqlite3.Error):
-            _LOGGER.exception("Finance Tracker interest forecast failed")
+        except (OSError, ValueError, ArithmeticError, sqlite3.Error) as exc:
+            _LOGGER.error("Finance Tracker interest forecast failed (%s)", type(exc).__name__)
             data["interest_income_error"] = True
+    if scope == "month":
+        return data
     inputs = data.pop("stock_forecast_inputs", {})
     forecast = {}
     account_forecast = {}
@@ -33,10 +37,15 @@ def _read_with_forecast(hass, month=None):
         interest_failed = False
         for year in sorted({m[:4] for m in inputs["months"]}):
             try:
-                interest_by_month.update(planning_income(hass, year + "-01"))
-            except (OSError, ValueError, ArithmeticError, sqlite3.Error):
+                # planning_income already returns a whole year. Reuse it only
+                # within this request, never across users or later edits.
+                if month and year == month[:4] and "interest_income" in data:
+                    interest_by_month.update(data["interest_income"])
+                else:
+                    interest_by_month.update(planning_income(hass, year + "-01"))
+            except (OSError, ValueError, ArithmeticError, sqlite3.Error) as exc:
                 interest_failed = True
-                _LOGGER.exception("Finance Tracker stock forecast interest failed")
+                _LOGGER.error("Finance Tracker stock forecast interest failed (%s)", type(exc).__name__)
         value = inputs["base"]
         account_values = dict(inputs.get("accounts", {}).get("base", {}))
         for period, row in inputs["months"].items():
@@ -63,22 +72,24 @@ def _read_with_forecast(hass, month=None):
 
 def register_planning_endpoint(hass) -> None:
     """Register planning data without a second sidebar panel."""
+    from .runtime import ft_response
 
     @websocket_api.websocket_command(
         {
             vol.Required("type"): "finance_tracker/planning_v3",
             vol.Optional("month"): str,
+            vol.Optional("scope"): vol.In(("full", "periods", "rows", "month")),
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def handle_planning(hass, connection, msg):
         try:
             result = await hass.async_add_executor_job(
-                _read_with_forecast, hass, msg.get("month")
+                _read_with_forecast, hass, msg.get("month"), msg.get("scope", "full")
             )
             connection.send_result(msg["id"], result)
-        except Exception as exc:
-            connection.send_error(msg["id"], "planning_read_error", str(exc)[:300])
+        except Exception:
+            connection.send_error(msg["id"], "planning_read_error", "Planung konnte nicht geladen werden. Monat und Datenbank prüfen.")
 
     websocket_api.async_register_command(hass, handle_planning)
 
@@ -88,14 +99,14 @@ def register_planning_endpoint(hass) -> None:
             vol.Required("months"): vol.All([str], vol.Length(max=12)),
         }
     )
-    @websocket_api.async_response
+    @ft_response
     async def handle_annual(hass, connection, msg):
         try:
             result = await hass.async_add_executor_job(
                 read_annual, hass.config.path("finance/household_v2.db"), msg["months"]
             )
             connection.send_result(msg["id"], result)
-        except Exception as exc:
-            connection.send_error(msg["id"], "annual_planning_read_error", str(exc)[:300])
+        except Exception:
+            connection.send_error(msg["id"], "annual_planning_read_error", "Planung konnte nicht geladen werden. Monat und Datenbank prüfen.")
 
     websocket_api.async_register_command(hass, handle_annual)
