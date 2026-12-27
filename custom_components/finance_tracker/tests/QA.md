@@ -26,7 +26,7 @@ for f in tests/test_*.cjs
 do
   node "$f"
 done
-for f in tests/qa_*.py
+for f in tests/qa_*.py ../../tests/qa_operations.py
 do
   case "$f" in
     */qa_ha.py) continue ;;
@@ -51,7 +51,7 @@ Der Zeitvergleich läuft ohne andere Tests im Hintergrund. Für einen zweiten La
 | qa_parallel.py | Schreibsperre, Parallelzugriff, Wiederholung, veraltete Eingaben und atomare Gruppen |
 | qa_flow.py | Mehrfachzuordnung, Storno, Kategorisierung, Archiv, Leer- und Jahreswechsel |
 | qa_plans.py | Entwurfsauswahl, Abbruch, Konflikt, Vorschlagswiederholung und geschützte Monate |
-| qa_operations.py | Automatik, Warnungen mit Testdienst, Zinslauf, Terminverschiebung und Budget |
+| ../../tests/qa_operations.py (im Git-Repository) | Automatik, Warnungen mit Testdienst, Zinslauf, Terminverschiebung und Budget |
 | qa_privacy.py | Vorschläge und Protokollierung bei künstlichen Ausnahmen |
 | qa_compare.py | 15 vollständige Planungsberichte im Altvergleich und SQL-Zählung |
 | qa_perf.py | Start, Ansichten, Monatswechsel und Abgleich mit kleinem und größerem Bestand |

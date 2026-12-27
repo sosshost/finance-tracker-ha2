@@ -1,5 +1,11 @@
 """Automatic processes under synthetic dates, real WS and local-only service double."""
 
+import sys
+from pathlib import Path
+
+# This test registers a simulated script service outside the shipped integration.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components" / "finance_tracker" / "tests"))
+
 from qa_ha import main, core, patch, asyncio
 from types import SimpleNamespace
 from datetime import datetime, date
