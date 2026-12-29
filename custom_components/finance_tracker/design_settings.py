@@ -65,6 +65,21 @@ def validate_design(data):
     return {**base, "palette": palette, "assignments": clean}
 
 
+SPACING_KEYS = ("heading", "subtitle", "tile", "button", "body", "number")
+
+
+def validate_spacing(values):
+    if not isinstance(values, dict) or set(values) - set(SPACING_KEYS):
+        raise ValueError("Unbekannte Textgruppe.")
+    result = {}
+    for key in SPACING_KEYS:
+        value = values.get(key, 0)
+        if type(value) not in (int, float) or not -0.5 <= value <= 2 or round(value, 1) != value:
+            raise ValueError("Zeichenabstand von −0,5 bis 2,0 px in Schritten von 0,1 px wählen.")
+        result[key] = value
+    return result
+
+
 class DesignPreferences:
     def __init__(self, hass):
         self.hass = hass
@@ -135,15 +150,15 @@ class DesignPreferences:
                 custom = {key: design[key] for key in DEFAULTS}
             store = self._store(user_id, profile=True)
             # Older clients omit the title preference when saving colors.
-            previous = await store.async_load() if not save or isinstance(data, dict) and "card_title" not in data else None
+            previous = await store.async_load() if not save or isinstance(data, dict) and not {"card_title", "spacing"}.issubset(data) else None
             if save and isinstance(data, dict) and isinstance(previous, dict):
-                data = {"card_title": previous.get("card_title", "inside"), **data}
+                data = {"spacing": previous.get("spacing", {}), "card_title": previous.get("card_title", "inside"), **data}
             if not save:
                 data = previous
                 if data is None:
                     data = {"profile": "custom" if custom else "elegant", "font": design["font"]}
             if (not isinstance(data, dict) or not {"profile", "font"}.issubset(data)
-                    or not set(data).issubset({"profile", "font", "card_title", "card_shadow", "button_shadow", "card_shadow_intensity", "button_shadow_intensity", "shadow_scale"})
+                    or not set(data).issubset({"profile", "font", "spacing", "card_title", "card_shadow", "button_shadow", "card_shadow_intensity", "button_shadow_intensity", "shadow_scale"})
                     or data.get("card_title", "inside") not in ("inside", "frame")
                     or not isinstance(data["profile"], str) or data["profile"] not in PROFILES
                     or not isinstance(data["font"], str) or data["font"] not in FONTS
@@ -161,6 +176,7 @@ class DesignPreferences:
                 data["card_shadow_intensity"] /= 2
                 data["button_shadow_intensity"] /= 2
             data = {**data, "card_title": data.get("card_title", "inside")}
+            data["spacing"] = validate_spacing(data.get("spacing", {}))
             data["shadow_scale"] = 2
             data["card_shadow"] = data["card_shadow_intensity"] > 0
             data["button_shadow"] = data["button_shadow_intensity"] > 0

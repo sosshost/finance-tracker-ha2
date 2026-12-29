@@ -1,5 +1,123 @@
 /* Finance Tracker · Hauptnavigation, Hilfe und Darstellung */
 (() => {
+  // Plot coordinates stay in SVG units. Only data moves, never the outer viewport.
+  window.FTBindZoom = root => root?.querySelectorAll('svg[data-zoom]').forEach(svg => {
+    const data=svg.querySelector('[data-series-layer]');
+    if(!data || svg.dataset.zoomBound)return;
+    const [l,r,t,b,lo,hi,secondLo,secondHi]=svg.dataset.zoom.split(',').map(Number);
+    if(!(r>l && b>t && hi>lo))return;
+    svg.dataset.zoomBound='1';
+    svg.style.touchAction='pan-y';
+    const months=svg.dataset.periods.split(','), width=r-l,height=b-t;
+    const axis=svg.nextElementSibling?.matches('.ft-trend-axis')?svg.nextElementSibling:null;
+    const originals=[...svg.children].filter(n=>!['defs','title'].includes(n.localName)&&n!==data&&!(svg.classList.contains('ft-balance-svg')&&n.matches('text[y="12"]')));
+    const make=(parent,name,attrs)=>{
+      const el=document.createElementNS(svg.namespaceURI,name);
+      for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+      parent.append(el);return el;
+    };
+    const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+    let z=1,dx=0,dy=0,start,tap,last,frame,box,grid,detailTimer;
+    const arrows=[...data.querySelectorAll('.ft-balance-net-arrow')].map(el=>[el,el.getAttribute('transform')]);
+    const draw=()=>{
+      frame=0;
+      if(z===1&&!box)return;
+      if(!box){
+        box=make(svg,'svg',{x:l,y:t,width,height,overflow:'hidden'});
+        box.style.overflow='hidden';
+        data.before(box);box.append(data);
+        grid=make(svg,'g',{'pointer-events':'none','aria-hidden':'true'});
+      }
+      grid.replaceChildren();
+      for(const el of originals)el.style.display=z===1?'':'none';
+      if(axis)axis.style.visibility=z===1?'':'hidden';
+      if(z===1){
+        for(const [el,at] of arrows)el.setAttribute("transform",at);
+        box.before(data);box.remove();grid.remove();box=grid=null;
+        data.removeAttribute('transform');
+        for(const c of data.querySelectorAll('circle[data-radius]'))c.setAttribute('r',c.dataset.radius);
+        return;
+      }
+      data.setAttribute('transform','translate('+(dx-l)+' '+(dy-t)+') scale('+z+')');
+      for(const [el,at] of arrows)el.setAttribute('transform',at+' scale('+1/z+')');
+      for(const c of data.querySelectorAll('circle')){
+        c.dataset.radius??=c.getAttribute('r');c.setAttribute('r',c.dataset.radius/z);
+      }
+      const balance=svg.classList.contains('ft-balance-svg');
+      const label=(x,y,anchor,value,max)=>{
+        const el=make(grid,'text',{x,y,'text-anchor':anchor});
+        el.textContent=value;
+        if(el.getComputedTextLength()>max){el.setAttribute('textLength',max);el.setAttribute('lengthAdjust','spacingAndGlyphs');}
+      };
+      for(let i=0;i<=4;i++){
+        const y=t+i*height/4;
+        const tick=(a,h)=>{
+          const unit=balance&&Math.max(Math.abs(a),Math.abs(h))>=100000?100000:100;
+          const v=(h-((y-dy)/z-t)*(h-a)/height)/unit;
+          return v.toLocaleString('de-DE',{maximumFractionDigits:unit===100?2:3})+(balance||svg.closest('.ftir-chart')?'':' €');
+        };
+        make(grid,'line',{x1:l,x2:r,y1:y,y2:y,stroke:'currentColor','stroke-opacity':.23,'stroke-dasharray':'3 4'});
+        if(balance){
+          if(svg.querySelector('.ft-balance-secondary-axis'))label(l-4,y+3,'end',tick(secondLo,secondHi),l-6);
+          if(svg.querySelector('[data-balance-bar],.ft-balance-bar'))label(r+4,y+3,'start',tick(lo,hi),42);
+        }else label(l-5,y+3,'end',tick(lo,hi),l-7);
+      }
+      const spans=axis?.querySelectorAll('span');
+      months.forEach((m,i)=>{
+        const base=spans?.[i]?parseFloat(spans[i].style.left)*3.6:l+width*(balance?(i+.5)/months.length:i/Math.max(1,months.length-1));
+        const x=base*z+dx;
+        if(x<l-.01||x>r+.01)return;
+        const name=spans?.[i]?.textContent||svg.querySelectorAll('[data-balance-month-label]')[i]?.textContent||m.slice(5);
+        const y=balance?Number(svg.querySelector('[data-balance-month-label]').getAttribute('y')):axis?svg.viewBox.baseVal.height+15:140;
+        label(x,y,'middle',name,Math.min(23,2*(svg.viewBox.baseVal.width-x)-1));
+        if(balance&&months[0].slice(0,4)!==months.at(-1).slice(0,4))label(x,y+13,'middle',m.slice(0,4),22);
+      });
+    };
+    const schedule=()=>{if(!frame)frame=requestAnimationFrame(draw);};
+    const pair=e=>{
+      const [a,c]=e.touches;
+      const p=new DOMPoint((a.clientX+c.clientX)/2,(a.clientY+c.clientY)/2).matrixTransform(svg.getScreenCTM().inverse());
+      return {x:p.x,y:p.y,d:Math.max(1,Math.hypot(a.clientX-c.clientX,a.clientY-c.clientY))};
+    };
+    svg.addEventListener('touchstart',e=>{
+      clearTimeout(detailTimer);start=tap=null;
+      if(e.touches.length===1){const a=e.touches[0];tap={x:a.clientX,y:a.clientY,time:e.timeStamp};return;}
+      last=null;
+      if(e.touches.length!==2||!Array.from(e.touches).every(a=>svg.contains(a.target)))return;
+      if(e.cancelable)e.preventDefault();
+      start={...pair(e),dx,dy,z};
+    },{passive:false});
+    svg.addEventListener('touchmove',e=>{
+      if(!start||e.touches.length!==2)return;
+      if(e.cancelable)e.preventDefault();
+      const p=pair(e);
+      z=clamp(start.z*p.d/start.d,1,6);
+      dx=clamp(p.x-(start.x-start.dx)*z/start.z,r*(1-z),l*(1-z));
+      dy=clamp(p.y-(start.y-start.dy)*z/start.z,b*(1-z),t*(1-z));
+      schedule();
+    },{passive:false});
+    svg.addEventListener('touchend',e=>{
+      start=null;
+      const a=e.changedTouches[0];
+      if(tap&&!e.touches.length&&e.timeStamp-tap.time<300&&Math.hypot(a.clientX-tap.x,a.clientY-tap.y)<10){
+        if(last&&e.timeStamp-last.time<350&&Math.hypot(last.x-tap.x,last.y-tap.y)<28&&z>1){
+          if(e.cancelable)e.preventDefault();
+          z=1;dx=dy=0;last=null;schedule();
+        }else{
+          last=tap;
+          // A month popup would cover the second tap. Delay touch inspection only while zoomed.
+          const month=e.target.closest?.('[data-account-month]');
+          if(z>1&&month&&e.cancelable){
+            e.preventDefault();
+            detailTimer=setTimeout(()=>{if(month.isConnected)month.dispatchEvent(new MouseEvent('click',{bubbles:true}));},360);
+          }
+        }
+      }
+      tap=null;
+    },{passive:false});
+    svg.addEventListener('touchcancel',()=>{start=tap=last=null;});
+  });
+
   // Normalize grouped German input only when the groups are unambiguous.
   // Formula tokens retain dot decimals, including intermediate precision.
   window.FTAmountText = (value, formula = false) => {
@@ -38,7 +156,8 @@
   const ftFontNames={system:'Systemschrift',roboto:'Roboto',arial:'Arial',verdana:'Verdana',trebuchet:'Trebuchet MS',georgia:'Georgia',open_sans:'Open Sans',lato:'Lato',montserrat:'Montserrat',inter:'Inter',nunito:'Nunito',tahoma:'Tahoma',calibri:'Calibri',segoe:'Segoe UI',ubuntu:'Ubuntu',times:'Times New Roman',palatino:'Palatino',courier:'Courier New',mono:'Monospace',serif:'Serif'};
   // A preference is just a profile identifier and a font. The old palette is
   // kept separately by HA, and is only read to render the optional fifth style.
-  const designDefaults={card_title:'inside',profile:'elegant',font:'system',card_shadow:true,button_shadow:true,card_shadow_intensity:25,button_shadow_intensity:25,shadow_scale:2,custom:null};
+  const spacingLabels={heading:'Hauptüberschriften',subtitle:'Unterüberschriften',tile:'Kacheltitel',button:'Buttonbeschriftungen',body:'Allgemeine Texte',number:'Zahlen und Beträge'};
+  const designDefaults={spacing:Object.fromEntries(Object.keys(spacingLabels).map(k=>[k,0])),card_title:'inside',profile:'elegant',font:'system',card_shadow:true,button_shadow:true,card_shadow_intensity:25,button_shadow_intensity:25,shadow_scale:2,custom:null};
   const profiles={
     elegant:{name:'Elegant',hint:'Dunkel und ruhig',accent:'#8bceff',ink:'#f1f6fc',muted:'#b8cbdd',line:'#52697e',
       card:'#1d3043',card2:'#253c51',card3:'#30495e',button:'#354f67',subheader:'#192b3e',group:'#2a435a',start:'#0f1d2b',end:'#1a3043'},
@@ -108,7 +227,7 @@
       '--ft-font':ftFonts[settings.font],'--ft-divider':d.line||(contrast(d.card)==='#000000'?'#87929e':'#758ba1'),
       '--ft-motif-opacity':high?'.17':contrast(d.subheader)==='#000000'?'.10':'.13',
       '--ft-surface-blur':glass?'blur(10px)':'none',
-      '--ft-background':glass?"linear-gradient(rgb(5 10 31 / 34%),rgb(5 10 31 / 34%)),url('/api/finance_tracker/ui/glass-background.webp?v=4_6_0') center top / cover fixed":studio?'radial-gradient(circle, rgb(160 185 255 / 15%) 1px, transparent 1.5px) 0 0 / 18px 18px, radial-gradient(ellipse at 85% 12%, rgb(76 65 168 / 50%), transparent 48%), radial-gradient(ellipse at 15% 90%, rgb(178 48 141 / 24%), transparent 45%), linear-gradient(150deg,var(--ft-start),var(--ft-end))':'linear-gradient(150deg,var(--ft-start),var(--ft-end))',
+      '--ft-background':glass?"linear-gradient(rgb(5 10 31 / 34%),rgb(5 10 31 / 34%)),url('/api/finance_tracker/ui/glass-background.webp?v=4_6_1') center top / cover fixed":studio?'radial-gradient(circle, rgb(160 185 255 / 15%) 1px, transparent 1.5px) 0 0 / 18px 18px, radial-gradient(ellipse at 85% 12%, rgb(76 65 168 / 50%), transparent 48%), radial-gradient(ellipse at 15% 90%, rgb(178 48 141 / 24%), transparent 45%), linear-gradient(150deg,var(--ft-start),var(--ft-end))':'linear-gradient(150deg,var(--ft-start),var(--ft-end))',
       '--ft-radius':flat?'10px':'14px','--ft-inset-radius':flat?'7px':'10px','--ft-weight':high?'700':'600',
       '--ft-elevation':cardShadow,'--ft-frame-shadow':frameShadow,
       '--ft-raised':buttonShadow,
@@ -145,12 +264,18 @@
     });
     vars['--ft-text']=vars['--ft-card-text'];
     vars['--ft-secondary']=vars['--ft-card-muted'];
+    for(const key of Object.keys(spacingLabels)){
+      const value=settings.spacing?.[key]??0;
+      vars['--ft-space-'+key]=value+'px';
+    }
+    const tile=settings.spacing?.tile??0;
+    if(tile)vars['--ft-title-spacing']=framed?tile+'px':'calc(.12em + '+tile+'px)';
     for(const [key,value] of Object.entries(vars))element.style.setProperty(key,value);
     element.dataset.ftProfile=settings.profile;
     element.dataset.ftCardShadow=cardLevel===0?'off':'on';
     element.dataset.ftButtonShadow=buttonLevel===0?'off':'on';
   }
-  window.FTDesign={defaults:designDefaults,fonts:ftFonts,fontNames:ftFontNames,profiles,contrast,
+  window.FTDesign={spacingLabels,defaults:designDefaults,fonts:ftFonts,fontNames:ftFontNames,profiles,contrast,
     readable:ftReadable,themeFor,paint,current:designDefaults,
     apply(host,settings){
       paint(host,settings);
@@ -201,6 +326,15 @@
   `;
   window.FTSafeAreaStyles=`
     :host{${safeTokens}}
+    :is(main.wrap,.ft-design-preview,.help-body,.ft-dock-body,.ftd-modal){letter-spacing:var(--ft-space-body,0px);overflow-wrap:anywhere}
+    :is(button,.ft-space-button){letter-spacing:var(--ft-space-button,0px)!important}
+    :is(input,textarea,select){letter-spacing:var(--ft-space-body,0px)}
+    :is(.ft-page-head,.header,.head,.ft-design-preview) .title{letter-spacing:calc(-.5px + var(--ft-space-heading,0px))!important}
+    :is(.ft-page-head,.header,.head,.ft-design-preview) .sub{letter-spacing:var(--ft-space-subtitle,0px)!important}
+    :is(.ft-month-flow td,.ft-balance-total,.ft-balance-row>strong,.owner-value strong,.ft-balance-tail strong,.ft-balance-tail small,.ft-actual-kpi-grid strong,.ft-trend-heading strong,.ftir-kpi strong,.ft-spacing-row output,.ft-change-grid strong,.ft-month-assignment strong,.ft-sample-line strong,.ft-trend-amount,.ft-change-amount,.ft-compact-amount,.ft-unassigned-amount,.ft22-amount-line,.ft22-position-sums,.ftir-money,.ftir-sum,.owner-totals,.plan-actual-numbers,.proposal-amount,.compact-number,.ft-account-popup-total,.ft-actual-kpi-line strong,.ft-amount,.amount,.money,input[inputmode=decimal],input[type=number],.ft-spacing-value){letter-spacing:var(--ft-space-number,0px)!important;font-variant-numeric:tabular-nums}
+    svg text,ha-icon,.ft-list-group-symbol,.ha-sidebar-toggle,.ft-header-actions button{letter-spacing:normal!important}
+    .ft-month-flow td{white-space:normal!important;overflow-wrap:anywhere}
+    .ft-design-preview .ft-space-tile{letter-spacing:var(--ft-title-spacing,normal)!important;text-transform:var(--ft-title-case,uppercase)}
     /* Backdrops retain full-viewport coverage; only the interactive surfaces
        are restricted. Each independent overlay applies the inset once. */
     :is(.help-overlay,#ft-context-search,#ft-booking-search,.account-modal,.proposal-afterwork-modal,.picker-overlay,.draft-overlay,.match-overlay,.ft-month-overlay,.month-overlay):not([hidden]){
@@ -916,7 +1050,7 @@
     main.wrap>:is(.sticky-header-group,.finance-head,.ft-page-head,.head,.header){margin-top:0!important}
     .sticky-header-group>:is(.finance-head,.ft-page-head){margin-top:0!important}
 
-    :is(.ft-page-head,.header) .title{font-size:23px!important;font-weight:760!important;line-height:1.18!important;letter-spacing:-.5px!important;margin:0 0 4px!important;overflow-wrap:anywhere}
+    :is(.ft-page-head,.header) .title{font-size:23px!important;font-weight:760!important;line-height:1.18!important;letter-spacing:calc(-.5px + var(--ft-space-heading,0px))!important;margin:0 0 4px!important;overflow-wrap:anywhere}
     :is(.ft-page-head,.header) .sub{font-size:12px!important;line-height:1.35!important;margin:0!important;color:var(--ft-subheader-text)!important}
     [data-ft-dashboard-header] .ft-header-actions>button{display:inline-grid!important;place-items:center!important;flex:0 0 32px!important;box-sizing:border-box!important;width:32px!important;min-width:32px!important;height:32px!important;min-height:32px!important;padding:0!important;border-radius:50%!important;align-self:center!important}
     :is(.ft-page-head,.header) :is(.controls,.month-controls,.months){gap:6px!important;align-items:center!important;justify-content:flex-end!important;min-width:0}
@@ -1159,7 +1293,7 @@ ${window.FTSafeAreaNativeStyles}</style><section class="ftd"><header class="ftd-
   // Use HA's authenticated admin WebSocket commands, never direct storage writes.
   const dashboardPath='dashboard-finanzen';
   const resourcePath='/api/finance_tracker/ui/main.js';
-  const buildVersion='4.6.0';
+  const buildVersion='4.6.1';
   const servedVersion='__FT_MANIFEST_VERSION__';
   const assetVersion=buildVersion.replace(/[.-]/g,'_');
   const resourceUrl=resourcePath+'?v='+assetVersion;
@@ -1954,14 +2088,14 @@ ${window.FTSafeAreaNativeStyles}</style><section class="ftd"><header class="ftd-
       const planning=this.shadowRoot?.querySelector('#planning > *');
       if(this.active==='analysis'&&this.analysisSubview==='development')planning?.refreshTrendTheme?.();
     }
-    async saveDesign({profile,font,card_title="inside",card_shadow_intensity,button_shadow_intensity}){
+    async saveDesign({profile,font,spacing,card_title="inside",card_shadow_intensity,button_shadow_intensity}){
       if(this._savingDesign||this._designState!=='ready'||this._designUser!==this._hass?.user?.id)return;
       const revision=this._designRevision;
       const ledger=this.shadowRoot.querySelector('#ledger > *');
       this._savingDesign=true;
       ledger.updateDesign?.();
       try{
-        const result=await this._hass.callWS({type:'finance_tracker/design',op:'save_profile',data:{profile,font,card_title,card_shadow:card_shadow_intensity>0,button_shadow:button_shadow_intensity>0,card_shadow_intensity,button_shadow_intensity,shadow_scale:2}});
+        const result=await this._hass.callWS({type:'finance_tracker/design',op:'save_profile',data:{profile,font,spacing,card_title,card_shadow:card_shadow_intensity>0,button_shadow:button_shadow_intensity>0,card_shadow_intensity,button_shadow_intensity,shadow_scale:2}});
         if(this._designRevision!==revision)return;
         window.FTDesign.apply(this,result);
         ledger._designDraft=null;
@@ -2145,7 +2279,7 @@ ${window.FTSafeAreaShellStyles}
         <section class="help-section"><h3>5.3 Zinsentwicklung</h3><p>Jahr und Kontoinhaber wählst du über das Filtersymbol am rechten Rand. Die Reiter „Konten nach Inhaber“, „Freistellungsplanung“ und „Zinsverlauf“ ordnen die Details; Jahr und Inhaberfilter wirken auf alle drei. Die Auswertung zeigt gebuchte Zinsen, Prognosen auf Basis freigegebener Pläne und Hochrechnungen. Konditionen mit Gültigkeitsdatum werden in den Kontenstammdaten gepflegt; fehlende Angaben oder Abweichungen können Datenlücken verursachen. Planbezüge und Freistellungsaufträge lassen sich in der Zinsentwicklung verwalten.</p><p>Bei der Planprognose zählen offene Beträge freigegebener Pläne. Die unabhängige Hochrechnung kann stattdessen eine Sparrate einbeziehen. Prüfe deshalb zuerst die Berechnungsart. Zinsgutschriften im Kontenabgleich anhand des Kontoauszugs prüfen und bestätigen. Die Berechnung allein ersetzt keine Bankbestätigung.</p></section>
         <section class="help-section"><h3>5.4 Inhaberbilanz</h3><p>Das Säulendiagramm zeigt gebuchte Einnahmen und Ausgaben je Kontoinhaber für den Monat im Hauptheader. Umbuchungen erscheinen als gerichtete Pfeile im Diagramm; die Pfeilstärke wächst mit dem Betrag. Senkrechte Pfeile unter den Inhabern zeigen Zu- oder Abflüsse von beziehungsweise zu nicht dargestellten Inhabern; diese werden je Richtung zusammengefasst. Je Richtung werden Beträge zusammengefasst; ein Tipp auf den Umbuchungswert öffnet die zugehörigen Einzelbuchungen. Umbuchungen zwischen Konten desselben Inhabers werden nicht dargestellt. Eine Säule öffnet die Tabelle mit den zugehörigen Konten und Summen.</p><p>Bis zu drei Inhaber stehen im Diagramm. Weitere Inhaber darunter auf eine Gruppe ziehen oder zuerst den weiteren Inhaber und anschließend den Namen der zu ersetzenden Gruppe antippen. Die Auswahl wird für deinen HA-Benutzer im jeweiligen Browser gespeichert.</p><aside class="help-note"><strong>ⓘ Gut zu wissen</strong><p>Gemeinsame Konten erscheinen unter ihrem hinterlegten gemeinsamen Inhaber. Für die Zuordnung gilt der aktuell in den Stammdaten hinterlegte Inhaber.</p></aside></section></article>
 <article class="help-page" id="help-page-6" role="tabpanel" aria-labelledby="help-tab-6" tabindex="0" hidden><div class="help-kicker">KAPITEL 06</div><h2>Design</h2>
-        <section class="help-section"><h3>6.1 Profil, Kacheltitel, Schrift und Schatten</h3><p>Unter <strong>Design</strong> ein Profil wählen und bei Bedarf die Schriftart anpassen. Unter <strong>Kacheltitel</strong> steht A für Großbuchstaben in der Kachel und B für einen abgesetzten Titel im oberen Rahmen. Die Live-Vorschau zeigt Beispieldaten. Erst <strong>Speichern</strong> übernimmt die Auswahl für alle Ansichten deines HA-Benutzers. Bereits geöffnete Geräte bei Bedarf neu laden.</p><p><strong>Verwerfen</strong> stellt deine letzte Auswahl wieder her. <strong>Standard</strong> zeigt Elegant mit Systemschrift und Titel A. Wenn du eigene Farben verwendet hast, findest du sie unter <strong>Mein bisheriges Design</strong>. Mit den Reglern <strong>Schatten Kacheln</strong> und <strong>Schatten Buttons</strong> stellst du die Stärke von 0 bis 200 Prozent unabhängig ein. Die Vorschau zeigt beide Einstellungen.</p></section>
+        <section class="help-section"><h3>6.1 Profil, Kacheltitel, Schrift und Schatten</h3><p>Unter <strong>Design</strong> ein Profil wählen und bei Bedarf die Schriftart anpassen. Unter <strong>Zeichenabstand</strong> stellst du sechs Textgruppen getrennt ein. 0,0 px behält die ursprüngliche Darstellung bei. Die Pfeile setzen jeweils einen Regler zurück. „Standard“ setzt das gesamte Design zurück. Diagrammachsen behalten ihren Abstand. Unter <strong>Kacheltitel</strong> steht A für Großbuchstaben in der Kachel und B für einen abgesetzten Titel im oberen Rahmen. Die Live-Vorschau zeigt Beispieldaten. Erst <strong>Speichern</strong> übernimmt die Auswahl für alle Ansichten deines HA-Benutzers. Bereits geöffnete Geräte bei Bedarf neu laden.</p><p><strong>Verwerfen</strong> stellt deine letzte Auswahl wieder her. <strong>Standard</strong> zeigt Elegant mit Systemschrift und Titel A. Wenn du eigene Farben verwendet hast, findest du sie unter <strong>Mein bisheriges Design</strong>. Mit den Reglern <strong>Schatten Kacheln</strong> und <strong>Schatten Buttons</strong> stellst du die Stärke von 0 bis 200 Prozent unabhängig ein. Die Vorschau zeigt beide Einstellungen.</p></section>
         <section class="help-section"><h3>6.2 Was wird gespeichert?</h3><p>Glas und Studio enthalten ein festes Motiv. Mit „Standard“ testest du die Grundeinstellungen. Beim Verlassen der Ansicht geht eine ungespeicherte Vorschau verloren. Die Darstellung gilt pro HA-Benutzer. Die persönliche Startansicht gilt zusätzlich pro Browser.</p></section></article></div></section></div>`;
       if(typeof ResizeObserver!=='undefined'){this._headerObserver?.disconnect();this._headerObserver=new ResizeObserver(()=>this._syncHeader());this._headerObserver.observe(this.shadowRoot.querySelector('.bar'));}
       this.shadowRoot.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.tab==='analysis'&&this.analysisSubview==='actual')this.analysisSubview='development';this.selectTab(b.dataset.tab);}));

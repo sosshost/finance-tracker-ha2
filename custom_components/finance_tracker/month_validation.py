@@ -211,7 +211,7 @@ def validate_month_report(hass, month, connection=None):
         ready=counts['error']==0 and counts['not_checkable']==0
         closed = bool(account_results) and all(a['closed_at'] for a in account_results)
         result = monthly_result(db,month,{r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")},planned=False) if closed else None
-        return {'balance_result':result,'validation_revision':'4.6.0','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
+        return {'balance_result':result,'validation_revision':'4.6.1','owners':owner_reports,'debit_diagnostics':debit_diagnostics,'month':month,'closed':bool(account_results) and all(a['closed_at'] for a in account_results),'booked_cents':sum(t['amount_cents'] for t in transactions),'ready':ready,'status':'ready' if ready else 'blocked','counts':counts,'checked_transactions':len(transactions),'transaction_accounts':{t['id']:t['account_id'] for t in transactions},'accounts':account_results,'findings':findings,'read_only':True,'note':'Offene Plan-Ist-Zuordnungen sind nicht blockierend. Konten ohne bestätigten Iststand bleiben nicht prüfbar.'}
 
 
 def owner_summaries(accounts, transactions, findings, db):

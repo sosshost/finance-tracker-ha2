@@ -1,26 +1,23 @@
-# Finance Tracker HA2.0 – 4.6.0
+# Finance Tracker HA2.0 – 4.6.1
 
-Stabile Version auf Basis von 4.6.0-dev.24. Änderungen seit 4.5.2.
+Stabile Version vom 29.12.2026 auf Basis von 4.6.1-dev.2. Änderungen seit 4.6.0.
 
 ## Added
-- Gemeinsame Filter für Monate, Kontoinhaber, Konten und Kategorien. Die Diskette speichert die Auswahl je HA-Benutzer. Der Rücksetzpfeil stellt die Standardwerte wieder her.
-- Monatliche Mindestgeldeingänge je Konto mit Zielbetrag, Vorlauf und optionalen Hinweisen.
-- Zwei Darstellungen für Kacheltitel und ein interaktiver Würfelwechsel zwischen Hauptansichten.
+- In den Diagrammen für Einnahmen, Ausgaben, Monatsbilanz, Kontoentwicklung und kumulierte Zinsen mit zwei Fingern bis auf das Sechsfache zoomen und den Ausschnitt verschieben. Doppeltippen setzt die Ansicht zurück.
+- Unter Einstellungen → Design → Zeichenabstand sechs Textgruppen je Benutzer anpassen. Jeder Regler bietet eine Vorschau und lässt sich einzeln zurücksetzen.
 
 ## Changed
-- Die Monatsübersicht berücksichtigt die Auswahl direkt bei Kontostand, Monatsbilanz, Prognose und Planzuordnung. Kontosalden bleiben unabhängig von Kategorien. Der Monatsabschluss umfasst weiterhin alle Konten.
-- Die Monatsentwicklung bündelt die Diagrammauswahl nach Buchungstyp und Kategorie. Einzelmonate lassen sich über die Kopfzeile wechseln.
-- Unterkategorien für Umbuchungen sind in Vorlagen und Monatsplanungen verfügbar.
+- Die Kachelgröße und die Summen der Filterauswahl bleiben beim Zoomen gleich. Beide Wertachsen der Monatsbilanz folgen dem Ausschnitt.
+- Gegenüber dev.2 aktualisieren manifest.json, month_validation.py und panel/unified.js die Versions- und Cache-Kennungen. README.md, DASHBOARD_SETUP.md, CHANGELOG.md, RELEASE_NOTES.md und tests/QA.md dokumentieren den Release. Der simulierte Diensttest qa_operations.py bleibt im Testordner des Repositorys außerhalb der Integration. test_month_summary.cjs und test_quick_balance_back.cjs verwenden die anonymisierten Beispieldaten aus 4.6.0.
 
 ## Fixed
-- Die Kopfzeile und die Unteransichten bleiben beim Wischen aufeinander ausgerichtet. Die Menüschaltfläche bleibt auch während der Vorschau sichtbar.
-- Verbesserte Lesbarkeit von Kontoständen, einheitliche Kacheltitel und weniger unnötige Datenabfragen beim Ansichtswechsel.
+Keine zusätzlichen Fehlerkorrekturen gegenüber 4.6.1-dev.2.
 
 ## Migration
-Vor dem Update Home Assistant einschließlich /config/finance/ sichern. Beim Wechsel von 4.5.2 werden die Kontometadaten automatisch um die Felder für Mindestgeldeingänge ergänzt. Die Überwachung ist anfangs ausgeschaltet. Keine manuelle Datenmigration erforderlich.
+Keine Datenmigration. Buchungen, Zuordnungen, Vorlagen und Abschlüsse bleiben erhalten.
 
 ## Compatibility
-Über HACS aktualisieren oder den vollständigen Ordner finance_tracker aus finance_tracker_4_6_0.zip nach /config/custom_components/ übernehmen. Home Assistant neu starten, das Finanz-Dashboard einmal als Administrator öffnen und die App oder Seite neu laden. Bei manueller Ressourcenverwaltung /api/finance_tracker/ui/main.js?v=4_6_0 verwenden.
+Home Assistant ab 2026.11.0. Nach dem Update Home Assistant neu starten und das Frontend neu laden. Manuell verwaltete Ressourcen gemäß DASHBOARD_SETUP.md aktualisieren.
 
 ## Known limitations
-Die Erkennung der HA-Menüschaltfläche hängt vom Frontend ab. Bei unklarer Zuordnung können beide Schaltflächen sichtbar bleiben. Bereits geöffnete Geräte übernehmen gespeicherte Filter nach dem Neuladen.
+Ein Neuaufbau des Diagramms kann den Ausschnitt zurücksetzen. Die Inhabergrafik behält ihre eigene Bedienung.

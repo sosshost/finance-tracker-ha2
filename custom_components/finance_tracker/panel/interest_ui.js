@@ -360,7 +360,7 @@
       return coordinates.length ? `<path stroke="${s.color}" stroke-dasharray="${s.dash||''}" d="M ${coordinates.join(' L ')}"/>` : '';
     }).join('');
     const labels = rows.map((p,i) => i % 2 === 0 || i === 11 ? `<text x="${x(i)}" y="140" text-anchor="middle">${p.month.slice(5)}</text>` : '').join('');
-    return `<section class="panel"><h2 class="section-title">Kumulierte Zinsgutschriften</h2><div class="ftir-chart"><svg role="img" aria-label="Kumulierte Bruttoerträge im Jahresverlauf, in Euro" viewBox="0 0 350 148">${axis}${shapes}${labels}</svg></div><div class="ftir-legend">${series.map(s=>`<span style="color:${s.color}">${s.name}</span>`).join('')}</div>
+    return `<section class="panel"><h2 class="section-title">Kumulierte Zinsgutschriften</h2><div class="ftir-chart"><svg data-zoom="45,342,19,122,0,${max}" data-periods="${rows.map(r=>r.month).join(',')}" role="img" aria-label="Kumulierte Bruttoerträge im Jahresverlauf, in Euro" viewBox="0 0 350 148">${axis}<g data-series-layer="">${shapes}</g>${labels}</svg></div><div class="ftir-legend">${series.map(s=>`<span style="color:${s.color}">${s.name}</span>`).join('')}</div>
       <details class="ftir-group ftir-chart-months" ${detailsTag('table:','chart',open)}><summary>Monatswerte</summary><div><table class="ftir-table"><thead><tr><th>Monat</th><th>Gebucht</th><th>Planung</th><th>Unabhängig</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.month.slice(5)}</td><td>${r.month<=asOf.slice(0,7)?money(r.actual):'—'}</td><td>${money(r.planned)}</td><td>${money(r.independent)}</td></tr>`).join('')}</tbody></table></div></details></section>`;
   }
 
@@ -567,6 +567,7 @@
   }
 
   function bindReport(panel) {
+    window.FTBindZoom?.(panel.shadowRoot);
     const root = panel.shadowRoot.querySelector('[data-ftir-report]');
     const report = panel.interestReport;
     if (!root || !report) return;

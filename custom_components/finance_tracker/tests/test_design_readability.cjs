@@ -19,6 +19,12 @@ for(const [i,prefs] of settings.entries()){
  for(const card_title of ['inside','frame']){
   const vars={},element={style:{setProperty:(k,v)=>vars[k]=v},dataset:{}};
   window.FTDesign.paint(element,{...prefs,card_title});
+  const spacing={heading:0,subtitle:-0.5,button:0.2,tile:-0.3,number:2,body:0.1};
+  window.FTDesign.paint(element,{...prefs,card_title,spacing});
+  for(const [k,v] of Object.entries(spacing))assert.equal(vars['--ft-space-'+k],v+'px');
+  assert.equal(vars['--ft-title-spacing'],card_title==='frame'?'-0.3px':'calc(.12em + -0.3px)');
+  window.FTDesign.paint(element,{...prefs,card_title});
+  assert.equal(vars['--ft-space-subtitle'],'0px');
   const bg=vars['--ft-title-bg'],ink=vars['--ft-title-ink'];
   assert.match(bg,/^#[a-f0-9]{6}$/i);
   assert(ratio(ink,bg)>=min,prefs.profile+' '+card_title);

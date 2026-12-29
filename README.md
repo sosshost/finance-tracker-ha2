@@ -1,6 +1,8 @@
 # Finance Tracker HA2.0
 
-**Stabile Version 4.6.0**
+**Stabile Version 4.6.1**
+
+**Diagramme** · Mit zwei Fingern zoomen und verschieben. Doppeltippen setzt die Ansicht zurück. Die Summen gelten für die gesamte Filterauswahl.
 
 Die Einstellung für Kacheltitel gilt für eigenständige Kacheln. Kontoinhaberzeilen und Zwischenüberschriften in Diagrammen bleiben unabhängig davon. Unter **Design → Kacheltitel** wählst du A (innen, Großbuchstaben) oder B (Titel im Rahmen). Die Vorschau zeigt den Entwurf. Speichern übernimmt die Auswahl für dein HA-Benutzerkonto.
 
@@ -18,14 +20,14 @@ Der Finance Tracker liest die von Home Assistant aufgelösten Safe-Area-Werte, e
 
 Falls eine App alle Insets als 0 meldet, obwohl die Systemleiste Inhalte überlagert, kann die Weboberfläche den benötigten Abstand nicht zuverlässig selbst erkennen. In diesem Fall ist die konkrete App-/WebView-Konfiguration zu prüfen.
 
-## Update von 4.5.2
+## Update von 4.6.0
 
 1. Sichere Home Assistant einschließlich der Finanzdaten unter `/config/finance/` und des bisherigen Integrationsordners. Die Datenbank heißt `household_v2.db`.
-2. Aktualisiere über HACS oder installiere manuell. Entpacke für die manuelle Installation `finance_tracker_4_6_0.zip` und kopiere den enthaltenen Ordner `finance_tracker` nach `/config/custom_components/`. Überschreibe die dazugehörigen Programmdateien. Prüfe, dass `/config/custom_components/finance_tracker/manifest.json` direkt im Integrationsordner liegt. Die vorhandene Integration bleibt eingerichtet.
+2. Aktualisiere über HACS oder installiere manuell. Entpacke für die manuelle Installation `finance_tracker_4_6_1.zip` und kopiere den enthaltenen Ordner `finance_tracker` nach `/config/custom_components/`. Überschreibe die dazugehörigen Programmdateien. Prüfe, dass `/config/custom_components/finance_tracker/manifest.json` direkt im Integrationsordner liegt. Die vorhandene Integration bleibt eingerichtet.
 3. Starte Home Assistant neu. Öffne als Administrator einmal **Finance** in der Seitenleiste oder das FT-Dashboard. Lade anschließend die Seite vollständig neu oder starte die App neu.
-4. Prüfe die Version im Panel oder in der Integration. Bei manueller Ressourcenverwaltung aktualisiere den vorhandenen Eintrag auf `/api/finance_tracker/ui/main.js?v=4_6_0`. [Dashboard und Ressourcen](DASHBOARD_SETUP.md)
+4. Prüfe die Version im Panel oder in der Integration. Bei manueller Ressourcenverwaltung aktualisiere den vorhandenen Eintrag auf `/api/finance_tracker/ui/main.js?v=4_6_1`. [Dashboard und Ressourcen](DASHBOARD_SETUP.md)
 
-Beim Wechsel von 4.5.2 werden die Kontometadaten für Mindestgeldeingänge automatisch erweitert. Vorhandene Konten, Buchungen, Zuordnungen, Vorlagen und Abschlüsse bleiben im bestehenden Datenbestand.
+Das Update benötigt keine Datenmigration. Vorhandene Konten, Buchungen, Zuordnungen, Vorlagen und Abschlüsse bleiben im bestehenden Datenbestand.
 
 ## Erste Einrichtung
 
@@ -196,3 +198,6 @@ Die Diskette links neben dem Schließen-Symbol speichert die Auswahl für dein H
 ### Filter in Monat → Übersicht
 
 Die Kontenauswahl begrenzt den Kontostand, die Zahl der Abschlussbestände und den Risikoausblick. Kategorien ändern keine Kontosalden. Monatsbilanz, offene Vorschläge und Planzuordnung verwenden beide Filter. Für Planwerte gilt die Zuordnung der Planposition, für Istwerte die der Buchung. Ausgeblendete Zahlungen heben vorhandene Verknüpfungen nicht auf. Planpositionen ohne Konto können im Filter separat gewählt werden.
+
+## Zeichenabstand
+Unter Einstellungen → Design → Zeichenabstand die gewünschte Textgruppe einstellen. 0,0 px behält den ursprünglichen Abstand bei. Der Pfeil setzt nur diese Zeile zurück. Standard betrifft das ganze Design. Mit Speichern wird die Auswahl im persönlichen HA-Profil hinterlegt.

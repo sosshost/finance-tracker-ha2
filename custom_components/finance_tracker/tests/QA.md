@@ -1,5 +1,6 @@
-# Regressionstests für 4.6.0
-Für 4.6.0 gilt der Prüfumfang aus RELEASE_NOTES.md. Die Angaben zum isolierten HA-Lauf unten beziehen sich auf dev.14.
+# Regressionstests für 4.6.1
+Für 4.6.1 gilt der Prüfumfang aus RELEASE_NOTES.md. Die Angaben zum isolierten HA-Lauf unten beziehen sich auf dev.14.
+Für die Zoomprüfung im Integrationsordner mit Playwright und Chromium python tests/qa_zoom.py ausführen.
 In test_cube_navigation.cjs werden Wischgesten aus Entwicklung auf Diagrammen sowie der Schutz der Monatsauswahl und der verschiebbaren Inhabergrafik geprüft.
 Die Python-Tests enthalten die persönliche Titelwahl. Der JavaScript-Test test_design_readability.cjs prüft beide Titelvarianten für sämtliche Profilfarben. Die Browserwerte in den Release Notes stammen aus einem zusätzlichen isolierten Chromium-Lauf.
 

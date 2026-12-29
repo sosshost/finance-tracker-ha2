@@ -218,6 +218,18 @@
             <span class="ft-profile-check" aria-hidden="true">✓</span></button>`).join('')}
           </div>
           <button type="button" id="design-font" aria-haspopup="dialog"><span>Schriftart</span><strong></strong><span aria-hidden="true">⌄</span></button>
+          <details class="ft-spacing">
+            <summary>Zeichenabstand</summary>
+            <p class="muted">0,0 px entspricht dem bisherigen Abstand. Mit ↺ setzt du eine Zeile zurück.</p>
+            <div class="ft-shadow-options">${Object.entries(window.FTDesign.spacingLabels).map(([key,label])=>`
+              <div class="ft-shadow-control ft-spacing-row">
+                <label for="space-${key}">${label}</label>
+                <output class="ft-spacing-value" for="space-${key}"></output>
+                <button type="button" data-space-reset="${key}" aria-label="${label} zurücksetzen">↺</button>
+                <input type="range" id="space-${key}" data-space="${key}" min="-0.5" max="2" step="0.1" value="0">
+                <span class="ft-space-example" data-example="${key}">${({heading:'Monat',subtitle:'Kontostände',tile:'Einnahmen',button:'Neue Buchung',body:'Aktuelle Buchungen',number:'1.234,56 €'})[key]}</span>
+              </div>`).join('')}</div>
+          </details>
           <div class="ft-title-options" role="group" aria-label="Kacheltitel">
             <strong>Kacheltitel</strong>
             <button type="button" data-card-title="inside" aria-pressed="false">A · Innen</button>
@@ -230,9 +242,9 @@
         </div>
         <div class="ft-preview-wrap"><div class="ft-preview-heading"><span>Live-Vorschau</span><small>Beispieldaten</small></div>
           <div class="ft-design-preview"><div class="ft-sample-card">
-            <div class="ft-sample-heading"><span>Monatsübersicht</span><span class="ft-sample-icon" aria-hidden="true">+</span></div>
+            <div class="ft-sample-heading"><span><span class="title">Monat</span><span class="sub">Kontostände</span></span><span class="ft-sample-icon" aria-hidden="true">+</span></div>
             <div class="ft-sample-content">
-              <strong>Haushaltsbudget</strong>
+              <strong class="ft-space-tile">Haushaltsbudget</strong><span class="ft-space-button">Neue Buchung</span>
               <div class="ft-sample-meter" aria-hidden="true"><span></span></div>
               <div class="ft-sample-line"><span>Geplant</span><strong>500,00 €</strong></div>
               <div class="ft-sample-line"><span>Ausgaben</span><strong class="ft-sample-out">−320,00 €</strong></div>
@@ -252,7 +264,8 @@
       const host=this.getRootNode().host,root=this.shadowRoot.querySelector('.ft-design');
       if(!root?.querySelector('#design-save')||host?._designState!=='ready')return;
       const api=window.FTDesign,saved=host._preferences,draft=this._designDraft||saved;
-      const dirty=['profile','font','card_title','card_shadow_intensity','button_shadow_intensity'].some(key=>draft[key]!==saved[key]);
+      const spacingChanged=other=>Object.keys(api.spacingLabels).some(k=>(draft.spacing?.[k]??0)!==(other.spacing?.[k]??0));
+      const dirty=spacingChanged(saved)||['profile','font','card_title','card_shadow_intensity','button_shadow_intensity'].some(key=>draft[key]!==saved[key]);
       const busy=host._savingDesign;
       root.querySelectorAll('button').forEach(button=>button.disabled=busy);
       root.querySelectorAll('[data-profile]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.profile===draft.profile)));
@@ -267,8 +280,18 @@
       }
       root.querySelector('#design-save').disabled=busy||!dirty;
       root.querySelector('#design-cancel').disabled=busy||!dirty;
-      root.querySelector('#design-reset').disabled=busy||['profile','font','card_title','card_shadow_intensity','button_shadow_intensity'].every(key=>draft[key]===api.defaults[key]);
+      root.querySelector('#design-reset').disabled=busy||!spacingChanged(api.defaults)&&['profile','font','card_title','card_shadow_intensity','button_shadow_intensity'].every(key=>draft[key]===api.defaults[key]);
       api.paint(root.querySelector('.ft-design-preview'),draft);
+      api.paint(root.querySelector('.ft-spacing'),draft);
+      for(const slider of root.querySelectorAll('[data-space]')){
+        const key=slider.dataset.space,value=draft.spacing?.[key]??0;
+        const label=value.toLocaleString('de-DE',{minimumFractionDigits:1,maximumFractionDigits:1})+' px';
+        slider.disabled=busy;slider.value=String(value);slider.setAttribute('aria-valuetext',label);
+        slider.style.setProperty('--ft-shadow-progress',((value+.5)*40)+'%');
+        const row=slider.closest('.ft-spacing-row');
+        row.querySelector('output').textContent=label;
+        row.querySelector('button').disabled=busy||value===0;
+      }
       const note=root.querySelector('.ft-design-result');
       note.classList.toggle('bad',!!this._designNote&&dirty&&!busy);
       note.textContent=busy?'Wird gespeichert …':this._designNote||(dirty
@@ -297,10 +320,13 @@
         const id=await window.FTDialog.choose('Schriftart auswählen',Object.entries(names).map(([id,name])=>({id,name})),(this._designDraft||host._preferences).font);
         if(id&&Object.hasOwn(names,id))change({font:id});
       });
+      const setSpace=(key,value)=>change({spacing:{...api.defaults.spacing,...(this._designDraft||host._preferences).spacing,[key]:value}});
+      for(const input of root.querySelectorAll('[data-space]'))input.addEventListener('input',()=>setSpace(input.dataset.space,Number(input.value)));
+      for(const button of root.querySelectorAll('[data-space-reset]'))button.addEventListener('click',()=>setSpace(button.dataset.spaceReset,0));
       root.querySelector('#design-card-shadow').addEventListener('input',e=>change({card_shadow_intensity:Number(e.currentTarget.value)}));
       root.querySelector('#design-button-shadow').addEventListener('input',e=>change({button_shadow_intensity:Number(e.currentTarget.value)}));
-      root.querySelector('#design-reset').addEventListener('click',()=>change({card_title:api.defaults.card_title,profile:api.defaults.profile,font:api.defaults.font,card_shadow_intensity:api.defaults.card_shadow_intensity,button_shadow_intensity:api.defaults.button_shadow_intensity}));
-      root.querySelector('#design-cancel').addEventListener('click',()=>change(host._preferences));
+      root.querySelector('#design-reset').addEventListener('click',()=>change({spacing:api.defaults.spacing,card_title:api.defaults.card_title,profile:api.defaults.profile,font:api.defaults.font,card_shadow_intensity:api.defaults.card_shadow_intensity,button_shadow_intensity:api.defaults.button_shadow_intensity}));
+      root.querySelector('#design-cancel').addEventListener('click',()=>change({spacing:api.defaults.spacing,...host._preferences}));
       root.querySelector('#design-save').addEventListener('click',()=>{if(this._designDraft)host.saveDesign(this._designDraft);});
       this.updateDesign();
     }
@@ -960,6 +986,18 @@ ${window.FTBackgroundStyles||''}
 .ft-design #design-font{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;text-align:left;font-size:13px;padding:8px 12px;min-height:42px}
 .ft-design #design-font strong{font-size:13px;text-align:right;overflow-wrap:anywhere}
 .ft-design #design-font span:last-child{font-size:17px}
+.ft-spacing summary{min-height:44px;line-height:44px;cursor:pointer}
+.ft-spacing .ft-spacing-row{grid-template-columns:minmax(0,1fr) auto 40px;gap:4px 6px}
+.ft-spacing-row button{min-width:40px;min-height:40px;padding:0!important;font-size:19px}
+.ft-spacing-row label{overflow-wrap:anywhere}
+.ft-spacing-row .ft-space-example{grid-column:1/-1;font:14px var(--ft-font,system-ui);overflow-wrap:anywhere;color:var(--ft-card2-text)}
+.ft-space-example[data-example=heading],.ft-design-preview .title{display:block;font-size:23px;font-weight:760;letter-spacing:calc(-.5px + var(--ft-space-heading))}
+.ft-space-example[data-example=subtitle],.ft-design-preview .sub{display:block;font-size:12px;letter-spacing:var(--ft-space-subtitle)}
+.ft-space-example[data-example=tile]{letter-spacing:var(--ft-title-spacing);text-transform:var(--ft-title-case)}
+.ft-space-example[data-example=button]{letter-spacing:var(--ft-space-button)}
+.ft-space-example[data-example=body]{letter-spacing:var(--ft-space-body)}
+.ft-space-example[data-example=number]{letter-spacing:var(--ft-space-number)}
+.ft-space-button{display:block;padding:7px;border-radius:8px;background:var(--ft-button);color:var(--ft-button-text);text-align:center}
 .ft-shadow-options{display:grid;gap:8px;min-width:0}
 .ft-shadow-control{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 10px;min-width:0;padding:9px 11px;border:1px solid var(--ft-divider);border-radius:var(--ft-inset-radius);background:var(--ft-card2);color:var(--ft-card2-text);font-size:13px;font-weight:600;line-height:1.3}
 .ft-shadow-control output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ft-card2-text);min-width:3.5em}
